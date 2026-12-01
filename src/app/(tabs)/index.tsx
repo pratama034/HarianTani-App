@@ -14,6 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ThemeColors, Radius, Spacing, Shadows } from '../../constants/theme';
 import { useAppContext } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
+import { usePreferences } from '../../context/PreferencesContext';
 import { EmptyState } from '../../components/EmptyState';
 import { ErrorState } from '../../components/ErrorState';
 import { useAccelerometer } from '../../hooks/useAccelerometer';
@@ -34,6 +35,8 @@ export default function BerandaScreen() {
     refetchAll,
   } = useAppContext();
   const { user } = useAuth();
+  const { displayName, compactMode } = usePreferences();
+  const resolvedDisplayName = displayName.trim() || user?.name || 'Petani HarianTani';
   const [refreshing, setRefreshing] = useState(false);
   const [weatherTemp, setWeatherTemp] = useState<number>(28);
 
@@ -169,6 +172,7 @@ export default function BerandaScreen() {
       style={styles.container}
       contentContainerStyle={[
         styles.scrollContent,
+        compactMode && { paddingHorizontal: 14, paddingTop: 12 },
         {
           paddingBottom: Math.max(insets.bottom, 16) + 28,
         },
@@ -203,7 +207,7 @@ export default function BerandaScreen() {
         </View>
       )}
       {/* 1. Greeting & Compact Weather Pill (Diet Dashboard) */}
-      <View style={styles.greetingSection}>
+      <View style={[styles.greetingSection, compactMode && { marginBottom: 10 }]}>
         <View style={styles.greetingTopRow}>
           <View style={styles.greetingTextCol}>
             <View style={styles.greetingMetaRow}>
@@ -216,7 +220,7 @@ export default function BerandaScreen() {
               </View>
             </View>
             <Text style={styles.greetingTitle}>
-              Halo, {user?.name ? `Pak ${user.name}` : 'Pak Budi'}
+              Halo, {resolvedDisplayName}
             </Text>
             <Text style={styles.greetingDateText}>{todayFormatted}</Text>
           </View>
@@ -232,7 +236,7 @@ export default function BerandaScreen() {
       </View>
 
       {/* 2. Quick Action Buttons */}
-      <View style={styles.quickActionsRow}>
+      <View style={[styles.quickActionsRow, compactMode && { marginBottom: 12, gap: 8 }]}>
         <TouchableOpacity
           style={styles.actionBtnOutline}
           onPress={() => router.push('/(tabs)/jurnal')}

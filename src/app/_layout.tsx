@@ -4,8 +4,10 @@ import { Stack, router, type Href } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { LogBox, Platform } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { ThemeColors } from '../constants/theme';
 import { AppProvider } from '../context/AppContext';
 import { AuthProvider, useAuth } from '../context/AuthContext';
+import { PreferencesProvider } from '../context/PreferencesContext';
 import {
   initNotificationHandler,
   requestNotificationPermission,
@@ -27,9 +29,8 @@ const VALID_DEEP_LINK_SCREENS = [
   '/(tabs)/lahan',
   '/(tabs)/jurnal',
   '/(tabs)/panen',
+  '/profil',
 ] as const;
-
-type ValidDeepLinkScreen = (typeof VALID_DEEP_LINK_SCREENS)[number];
 
 /**
  * Memvalidasi nilai `data.screen` dari payload notifikasi menjadi Href Expo Router yang aman.
@@ -45,7 +46,7 @@ function resolveNotificationScreen(rawScreen: unknown): Href | null {
   }
 
   if ((VALID_DEEP_LINK_SCREENS as readonly string[]).includes(trimmed)) {
-    return trimmed as ValidDeepLinkScreen;
+    return trimmed as Href;
   }
 
   return trimmed as Href;
@@ -156,11 +157,35 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <AuthProvider>
-        <AppProvider>
-          <NotificationDeepLinkObserver />
-          <StatusBar style="dark" />
-          <Stack screenOptions={{ headerShown: false }} />
-        </AppProvider>
+        <PreferencesProvider>
+          <AppProvider>
+            <NotificationDeepLinkObserver />
+            <StatusBar style="dark" />
+            <Stack screenOptions={{ headerShown: false }}>
+              <Stack.Screen name="index" />
+              <Stack.Screen name="onboarding" />
+              <Stack.Screen name="(auth)" />
+              <Stack.Screen name="(tabs)" />
+              <Stack.Screen
+                name="profil"
+                options={{
+                  headerShown: true,
+                  title: 'Profil & Pengaturan',
+                  headerStyle: {
+                    backgroundColor: ThemeColors.headerBackground,
+                  },
+                  headerTintColor: '#FFFFFF',
+                  headerTitleStyle: {
+                    fontWeight: '700',
+                    fontSize: 17,
+                  },
+                  headerBackTitle: 'Kembali',
+                  headerShadowVisible: false,
+                }}
+              />
+            </Stack>
+          </AppProvider>
+        </PreferencesProvider>
       </AuthProvider>
     </SafeAreaProvider>
   );

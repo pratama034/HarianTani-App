@@ -9,6 +9,7 @@ import {
   clearCache as clearStorageCache,
   registerLocalUser,
   verifyLocalCredentials,
+  updateStoredUserName,
   isSecureStoreSupported,
 } from '../services/authStorage';
 import {
@@ -31,6 +32,7 @@ type AuthContextType = {
   isSecureHardwareAvailable: boolean;
   login: (email: string, password: string) => Promise<{ success: boolean; error?: string }>;
   register: (name: string, email: string, password: string) => Promise<{ success: boolean; error?: string }>;
+  updateProfileName: (newName: string) => Promise<{ success: boolean; error?: string }>;
   logout: () => Promise<{ success: boolean; error?: string }>;
   clearCache: () => Promise<void>;
 };
@@ -258,6 +260,49 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   };
 
   /**
+   * Memperbarui nama tampilan profil pengguna pada state sesi aktif & AuthStorage (Week 12).
+   */
+  const updateProfileName = async (
+    newName: string
+  ): Promise<{ success: boolean; error?: string }> => {
+    const trimmedName = newName.trim();
+    if (!trimmedName) {
+      return { success: false, error: 'Nama tampilan tidak boleh kosong.' };
+    }
+
+    if (!session) {
+      return { success: false, error: 'Sesi pengguna aktif tidak ditemukan.' };
+    }
+
+    try {
+      const updatedSession: AuthSession = {
+        ...session,
+        user: {
+          ...session.user,
+          name: trimmedName,
+        },
+      };
+
+      const saved = await saveSession(updatedSession);
+      if (!saved) {
+        return {
+          success: false,
+          error: 'Gagal menyimpan pembaruan nama ke penyimpanan sesi.',
+        };
+      }
+
+      await updateStoredUserName(session.user.id, session.user.email, trimmedName);
+      setSession(updatedSession);
+      return { success: true };
+    } catch {
+      return {
+        success: false,
+        error: 'Terjadi kesalahan saat memperbarui nama profil.',
+      };
+    }
+  };
+
+  /**
    * Logout dan pembersihan session (Task 03 - Slide 12)
    * Menghapus token dari SecureStore, server, memori API, dan membersihkan AsyncStorage secara menyeluruh.
    */
@@ -299,6 +344,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     isSecureHardwareAvailable,
     login,
     register,
+    updateProfileName,
     logout,
     clearCache,
   };

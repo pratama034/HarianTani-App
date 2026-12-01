@@ -7,6 +7,11 @@ import React, {
   ReactNode,
 } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { AppStateStatus } from 'react-native';
+import {
+  useAppLifecycle,
+  LifecycleLogEntry,
+} from '../hooks/useAppLifecycle';
 import {
   apiGet,
   apiPost,
@@ -46,6 +51,7 @@ import {
 
 // Re-export type model domain untuk kompatibilitas impor di seluruh komponen
 export type { Lahan, Jadwal, Jurnal, Panen } from '../types/api';
+export type { LifecycleLogEntry } from '../hooks/useAppLifecycle';
 
 /**
  * Kondisi Antarmuka API UI States (Slide 3 & 5 Pekan 6)
@@ -85,6 +91,9 @@ export type AppContextType = {
   simulateApiCondition: (scenario: SimulationScenario) => Promise<void>;
   clearError: () => void;
   clearCache: () => Promise<void>;
+  appState: AppStateStatus;
+  lastBackgroundAt: string | null;
+  lifecycleLogs: LifecycleLogEntry[];
 };
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -189,6 +198,28 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       return { successCount: 0, failCount: 0, remainingCount: remaining };
     }
   }, []);
+
+  /**
+   * Sinkronisasi ringan saat aplikasi kembali aktif ke Foreground (Week 12 - Task 03).
+   * Memeriksa antrean mutasi offline dan menyinkronkannya secara senyap tanpa memblokir UI.
+   */
+  const handleAppForeground = useCallback(() => {
+    void (async () => {
+      try {
+        const pendingCount = await getPendingMutationCount();
+        setPendingMutationCount(pendingCount);
+        if (pendingCount > 0 && isSupabaseConfigured()) {
+          await syncOfflineMutations();
+        }
+      } catch {
+        // Abaikan error latar belakang agar tidak mengganggu UI pengguna
+      }
+    })();
+  }, [syncOfflineMutations]);
+
+  const { appState, lastBackgroundAt, lifecycleLogs } = useAppLifecycle({
+    onForeground: handleAppForeground,
+  });
 
   /**
    * Mengambil seluruh data (lahan, jadwal, jurnal, panen) secara paralel dari Supabase PostgREST API
@@ -766,6 +797,9 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
         simulateApiCondition,
         clearError,
         clearCache,
+        appState,
+        lastBackgroundAt,
+        lifecycleLogs,
       }}
     >
       {children}

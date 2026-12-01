@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import { Tabs, Redirect, useRouter } from 'expo-router';
+import { Tabs, Redirect, useRouter, type Href } from 'expo-router';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ThemeColors, Radius, Spacing, Shadows } from '../../constants/theme';
 import { useAuth } from '../../context/AuthContext';
 import { useAppContext, SimulationScenario } from '../../context/AppContext';
+import { usePreferences } from '../../context/PreferencesContext';
 import {
   View,
   TouchableOpacity,
@@ -20,10 +21,13 @@ import {
 
 export default function TabLayout() {
   const { isAuthenticated, isLoading, logout, user } = useAuth();
+  const { displayName } = usePreferences();
   const { apiStatus, statusCode, simulateApiCondition } = useAppContext();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const [isDiagnosticOpen, setIsDiagnosticOpen] = useState(false);
+
+  const activeDisplayName = displayName.trim() || user?.name || 'Petani HarianTani';
 
   if (isLoading) {
     return (
@@ -51,7 +55,7 @@ export default function TabLayout() {
   };
 
   const handleLogoutPress = () => {
-    const userName = user?.name ? user.name : 'Petani';
+    const userName = activeDisplayName;
     const performLogout = async () => {
       const res = await logout();
       if (res.success) {
@@ -98,7 +102,10 @@ export default function TabLayout() {
     cloudIconColor = '#FDE047';
   }
 
-  const renderHeaderTitle = (screenSubtitle: string) => (
+  const renderHeaderTitle = (
+    screenSubtitle: string,
+    subtitleIcon: keyof typeof MaterialCommunityIcons.glyphMap = 'map-marker'
+  ) => (
     <View style={styles.headerTitleContainer}>
       <View style={styles.headerLogoBox}>
         <MaterialCommunityIcons
@@ -114,7 +121,7 @@ export default function TabLayout() {
         </View>
         <View style={styles.headerSubtitleRow}>
           <MaterialCommunityIcons
-            name="map-marker"
+            name={subtitleIcon}
             size={12}
             color="#6CF8BB"
           />
@@ -343,14 +350,28 @@ export default function TabLayout() {
 
               <TouchableOpacity
                 style={styles.headerCircleButton}
-                onPress={handleLogoutPress}
+                onPress={() => router.push('/profil' as Href)}
                 accessibilityRole="button"
-                accessibilityLabel="Profil dan Keluar"
+                accessibilityLabel="Profil dan Pengaturan"
                 hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
               >
                 <MaterialCommunityIcons
-                  name="account-outline"
+                  name="account-circle-outline"
                   size={20}
+                  color="#FFFFFF"
+                />
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.headerCircleButton}
+                onPress={handleLogoutPress}
+                accessibilityRole="button"
+                accessibilityLabel="Keluar Akun"
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <MaterialCommunityIcons
+                  name="logout"
+                  size={18}
                   color="#FFFFFF"
                 />
               </TouchableOpacity>
@@ -362,7 +383,7 @@ export default function TabLayout() {
           name="index"
           options={{
             title: 'Beranda',
-            headerTitle: () => renderHeaderTitle('Sukaraja, Sukabumi'),
+            headerTitle: () => renderHeaderTitle(activeDisplayName, 'account-outline'),
             tabBarIcon: ({ color, focused }) => (
               <View style={[styles.iconWrapper, focused && styles.iconWrapperActive]}>
                 <MaterialCommunityIcons
@@ -518,8 +539,8 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   headerCircleButton: {
-    width: 36,
-    height: 36,
+    width: 34,
+    height: 34,
     borderRadius: Radius.full,
     backgroundColor: 'rgba(255, 255, 255, 0.14)',
     borderWidth: 1,

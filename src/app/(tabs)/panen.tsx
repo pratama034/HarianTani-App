@@ -21,19 +21,21 @@ import { PrimaryButton } from '../../components/PrimaryButton';
 import { Radius, Shadows, Spacing, ThemeColors } from '../../constants/theme';
 import { useAppContext } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
-import { exportPanenToPdf } from '../../services/reportExport';
+import { usePreferences } from '../../context/PreferencesContext';
 import {
   HarvestItem,
   useAddHarvest,
   useFetchHarvests,
   useUpdateHarvest,
 } from '../../hooks/useHarvests';
+import { exportPanenToPdf } from '../../services/reportExport';
 
 type DateFilterType = 'SEMUA' | 'BULAN_INI' | 'MUSIM_INI';
 
 export default function PanenScreen() {
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
+  const { defaultUnit } = usePreferences();
   const {
     jurnalList,
     lahanList,
@@ -79,11 +81,14 @@ export default function PanenScreen() {
   const [dateFilter, setDateFilter] = useState<DateFilterType>('SEMUA');
   const [isExporting, setIsExporting] = useState(false);
   const [jumlah, setJumlah] = useState('500');
-  const [satuan, setSatuan] = useState('Kg');
+  const [satuanOverride, setSatuanOverride] = useState<string | null>(null);
   const [hargaJual, setHargaJual] = useState('12000');
   const [selectedLahanId, setSelectedLahanId] = useState('');
   const [commodityName, setCommodityName] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+
+  const satuan = satuanOverride ?? defaultUnit;
+  const setSatuan = (unit: string) => setSatuanOverride(unit);
 
   const unitOptions = ['Kg', 'Ton', 'Kuintal', 'Ikat'];
 
@@ -199,8 +204,8 @@ export default function PanenScreen() {
       dateFilter === 'BULAN_INI'
         ? 'Bulan Ini'
         : dateFilter === 'MUSIM_INI'
-        ? 'Musim Tanam Ini (120 Hari Terakhir)'
-        : 'Semua Periode';
+          ? 'Musim Tanam Ini (120 Hari Terakhir)'
+          : 'Semua Periode';
 
     try {
       await exportPanenToPdf({

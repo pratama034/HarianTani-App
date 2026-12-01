@@ -239,6 +239,40 @@ async function getStoredUsers(): Promise<StoredUser[]> {
 }
 
 /**
+ * Memperbarui nama pengguna yang tersimpan di penyimpanan kredensial lokal terenkripsi.
+ */
+export async function updateStoredUserName(
+  userId: string,
+  email: string,
+  newName: string
+): Promise<boolean> {
+  try {
+    const trimmedName = newName.trim();
+    if (!trimmedName) return false;
+
+    const normalizedEmail = email.trim().toLowerCase();
+    const existingUsers = await getStoredUsers();
+    let updated = false;
+
+    const nextUsers = existingUsers.map((u) => {
+      if (u.id === userId || u.email.toLowerCase() === normalizedEmail) {
+        updated = true;
+        return { ...u, name: trimmedName };
+      }
+      return u;
+    });
+
+    if (updated) {
+      await writeStorageItem(STORAGE_KEYS.USERS, JSON.stringify(nextUsers));
+    }
+    return true;
+  } catch {
+    console.error('Gagal memperbarui nama pengguna pada storage lokal.');
+    return false;
+  }
+}
+
+/**
  * Mendaftarkan akun baru ke penyimpanan kredensial lokal terenkripsi.
  * Password mentah langsung di-hash dengan salt dan tidak pernah disimpan secara terbuka.
  */
