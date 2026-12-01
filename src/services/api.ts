@@ -10,7 +10,7 @@
  * - Safe Fetch Wrapper dengan penanganan try-catch-finally terstruktur (Slide 8)
  */
 
-import { LahanDTO } from '../types/api';
+import { DeviceTokenDTO, LahanDTO } from '../types/api';
 
 const SUPABASE_URL = process.env.EXPO_PUBLIC_SUPABASE_URL || '';
 const SUPABASE_ANON_KEY = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || '';
@@ -29,7 +29,13 @@ let onUnauthorizedCallback: UnauthorizedCallback | null = null;
  * Menyimpan / memperbarui access token aktif di memori untuk disematkan pada setiap request.
  */
 export function setAuthToken(token: string | null): void {
-  activeUserToken = token;
+  // Pastikan hanya menyematkan format JWT yang valid (header.payload.signature) ke Supabase
+  // agar token sesi fallback lokal (UUID) tidak memicu error 401 JWTSError di PostgREST.
+  if (token && token.split('.').length === 3) {
+    activeUserToken = token;
+  } else {
+    activeUserToken = null;
+  }
 }
 
 /**
@@ -623,5 +629,74 @@ export async function apiLogout(token?: string): Promise<void> {
     // Abaikan kegagalan jaringan saat logout agar pembersihan lokal tetap berhasil
   } finally {
     clearApiCache();
+  }
+}
+
+// ============================================================================
+// 3. PUSH NOTIFICATION DEVICE TOKENS REST API (Week 11)
+// ============================================================================
+
+/**
+ * Melakukan Upsert (POST dengan merge-duplicates, serta fallback PATCH -> POST)
+ * ke tabel 'device_tokens' di Supabase dengan payload { user_id, expo_push_token, platform }.
+ */
+export async function upsertDeviceToken(
+  payload: Pick<DeviceTokenDTO, 'user_id' | 'expo_push_token' | 'platform'>,
+  timeoutMs?: number
+): Promise<DeviceTokenDTO[] | DeviceTokenDTO | null> {
+  if (!isSupabaseConfigured()) {
+    return null;
+  }
+
+  const body = {
+    user_id: payload.user_id,
+    expo_push_token: payload.expo_push_token,
+    platform: payload.platform,
+  };
+
+  try {
+    // 1. Jalur Utama: Native PostgREST Upsert (POST + Prefer: resolution=merge-duplicates)
+    return await apiPost<DeviceTokenDTO[] | DeviceTokenDTO, typeof body>(
+      '/rest/v1/device_tokens?on_conflict=expo_push_token',
+      body,
+      {
+        headers: getStandardHeaders({
+          Prefer: 'resolution=merge-duplicates,return=representation',
+        }),
+      },
+      timeoutMs
+    );
+  } catch (err: any) {
+    // 2. Fallback PATCH -> POST jika constraint UNIQUE pada kolom expo_push_token belum disetel di database
+    const errMsg = String(err?.message || '').toLowerCase();
+    const shouldFallbackPatchPost =
+      err?.status === 400 ||
+      err?.status === 409 ||
+      errMsg.includes('42p10') ||
+      errMsg.includes('on conflict') ||
+      errMsg.includes('constraint');
+
+    if (!shouldFallbackPatchPost) {
+      throw err;
+    }
+
+    const encodedToken = encodeURIComponent(body.expo_push_token);
+    const patched = await apiPatch<DeviceTokenDTO[], typeof body>(
+      `/rest/v1/device_tokens?expo_push_token=eq.${encodedToken}`,
+      body,
+      undefined,
+      timeoutMs
+    );
+
+    if (Array.isArray(patched) && patched.length > 0) {
+      return patched;
+    }
+
+    return apiPost<DeviceTokenDTO[] | DeviceTokenDTO, typeof body>(
+      '/rest/v1/device_tokens',
+      body,
+      undefined,
+      timeoutMs
+    );
   }
 }

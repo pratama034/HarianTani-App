@@ -67,6 +67,18 @@ export interface PanenDTO {
   created_at?: string;
 }
 
+/**
+ * Representasi baris data tabel 'device_tokens' dari database PostgreSQL Supabase (Week 11: Push Notifications).
+ */
+export interface DeviceTokenDTO {
+  id?: string | number;
+  user_id: string;
+  expo_push_token: string;
+  platform: string;
+  updated_at?: string;
+  created_at?: string;
+}
+
 // ============================================================================
 // 2. Mobile Domain Models - REACT NATIVE APPLICATION (camelCase)
 // ============================================================================

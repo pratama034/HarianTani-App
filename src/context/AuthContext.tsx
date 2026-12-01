@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
+import { Platform } from 'react-native';
 import {
   AuthSession,
   UserProfile,
@@ -14,11 +15,13 @@ import {
   apiLogin,
   apiRegister,
   apiLogout,
+  upsertDeviceToken,
   setAuthToken,
   clearApiCache,
   setOnUnauthorized,
   isSupabaseConfigured,
 } from '../services/api';
+import { registerForPushNotificationsAsync } from '../services/notifications';
 
 type AuthContextType = {
   isLoading: boolean;
@@ -38,6 +41,55 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [session, setSession] = useState<AuthSession | null>(null);
   const [isSecureHardwareAvailable, setIsSecureHardwareAvailable] = useState<boolean>(false);
+  const lastSyncedPushSessionRef = useRef<string | null>(null);
+
+  /**
+   * Mendaftarkan perangkat untuk Push Notification dan menyimpan ExponentPushToken
+   * ke tabel 'device_tokens' di Supabase secara otomatis saat login / sesi aktif terdeteksi.
+   */
+  useEffect(() => {
+    const userId = session?.user?.id;
+    const sessionToken = session?.token;
+
+    if (!userId || !sessionToken) {
+      lastSyncedPushSessionRef.current = null;
+      return;
+    }
+
+    const sessionKey = `${userId}:${sessionToken}`;
+    if (lastSyncedPushSessionRef.current === sessionKey) {
+      return;
+    }
+    lastSyncedPushSessionRef.current = sessionKey;
+
+    let isCancelled = false;
+
+    async function registerAndSyncPushToken(activeUserId: string) {
+      try {
+        const expoPushToken = await registerForPushNotificationsAsync();
+        if (isCancelled || !expoPushToken || !isSupabaseConfigured()) {
+          return;
+        }
+
+        await upsertDeviceToken({
+          user_id: activeUserId,
+          expo_push_token: expoPushToken,
+          platform: Platform.OS,
+        });
+      } catch (err: any) {
+        console.warn(
+          '[AuthContext] Gagal menyinkronkan push token perangkat ke Supabase:',
+          err?.message || err
+        );
+      }
+    }
+
+    void registerAndSyncPushToken(userId);
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [session?.user?.id, session?.token]);
 
   useEffect(() => {
     let isMounted = true;
