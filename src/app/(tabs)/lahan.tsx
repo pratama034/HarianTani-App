@@ -1,24 +1,33 @@
-import React, { useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
+  FlatList,
   TouchableOpacity,
+  TextInput,
   RefreshControl,
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useRouter, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Location from 'expo-location';
-import { ThemeColors, Radius, Spacing } from '../../constants/theme';
-import { useAppContext } from '../../context/AppContext';
+import {
+  FontFamilies,
+  Radius,
+  Shadows,
+  Spacing,
+  ThemeColors,
+} from '../../constants/theme';
+import { Lahan, useAppContext } from '../../context/AppContext';
 import { useLocationPermission } from '../../hooks/useLocationPermission';
 import { fetchAddressFromCoords } from '../../utils/location';
-import { LahanMapView } from '../../components/LahanMapView';
+import { recordRender } from '../../utils/perfRegistry';
+import { LahanPlotCard } from '../../components/LahanPlotCard';
 import { AppCard } from '../../components/AppCard';
 import { FormModal } from '../../components/FormModal';
 import { FormInput } from '../../components/FormInput';
@@ -28,7 +37,33 @@ import { ErrorState } from '../../components/ErrorState';
 
 type CropFilter = 'Semua' | 'Padi' | 'Jagung' | 'Palawija';
 
+const PREDEFINED_CROPS = ['Padi Ciherang', 'Jagung Manis', 'Cabai Rawit Merah'];
+
+function computeTotalAreaSummary(lahanList: Lahan[]): string {
+  let totalHa = 0;
+  let parsedAny = false;
+  for (const item of lahanList) {
+    const raw = (item.luas || '').toLowerCase().replace(',', '.');
+    const match = raw.match(/[\d.]+/);
+    if (!match) continue;
+    const val = parseFloat(match[0]);
+    if (isNaN(val)) continue;
+    parsedAny = true;
+    if (raw.includes('m')) {
+      totalHa += val / 10000;
+    } else {
+      totalHa += val;
+    }
+  }
+  if (!parsedAny || totalHa <= 0) {
+    return `${lahanList.length} petak terdaftar`;
+  }
+  return `${lahanList.length} petak • ${totalHa.toFixed(2)} Ha`;
+}
+
 export default function LahanScreen() {
+  recordRender('LahanScreen');
+
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const {
@@ -46,6 +81,7 @@ export default function LahanScreen() {
 
   const [isAdding, setIsAdding] = useState(false);
   const [cropFilter, setCropFilter] = useState<CropFilter>('Semua');
+  const [searchQuery, setSearchQuery] = useState('');
   const [nama, setNama] = useState('');
   const [luas, setLuas] = useState('');
   const [tanaman, setTanaman] = useState('');
@@ -57,18 +93,19 @@ export default function LahanScreen() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
-  const onRefresh = async () => {
+  const onRefresh = useCallback(async () => {
     setRefreshing(true);
     await refetchAll();
     setRefreshing(false);
-  };
+  }, [refetchAll]);
 
-  const predefinedCrops = ['Padi Ciherang', 'Jagung Manis', 'Cabai Rawit Merah'];
+  const handleOpenDetail = useCallback(
+    (id: string) => {
+      router.push(`/lahan/${id}` as Href);
+    },
+    [router]
+  );
 
-  /**
-   * Mengambil koordinat GPS saat ini menggunakan Location.Accuracy.Balanced
-   * lalu memicu Reverse Geocoding untuk auto-fill alamat lahan.
-   */
   const handleGetCurrentLocation = async () => {
     setIsLocating(true);
     setFormError(null);
@@ -76,7 +113,7 @@ export default function LahanScreen() {
       const hasPermission = await requestPermission();
       if (!hasPermission) {
         setFormError(
-          'Izin akses lokasi ditolak. Silakan izinkan akses lokasi pada pengaturan perangkat.'
+          'Izin akses lokasi ditolak. Silakan aktifkan melalui pengaturan perangkat.'
         );
         return;
       }
@@ -89,11 +126,10 @@ export default function LahanScreen() {
       setLatitude(lat);
       setLongitude(lon);
 
-      // Auto-fill alamat lahan sesaat setelah koordinat didapatkan
       const fetchedAddress = await fetchAddressFromCoords(lat, lon);
       setAddress(fetchedAddress);
     } catch (err: any) {
-      setFormError(err.message || 'Gagal mengambil koordinat lokasi saat ini.');
+      setFormError(err.message || 'Gagal mengambil koordinat lokasi.');
     } finally {
       setIsLocating(false);
     }
@@ -102,7 +138,7 @@ export default function LahanScreen() {
   const handleAdd = async () => {
     setFormError(null);
     if (!nama.trim() || !luas.trim() || !tanaman.trim()) {
-      setFormError('Harap lengkapi semua bidang formulir lahan.');
+      setFormError('Harap lengkapi nama lahan, luas area, dan jenis tanaman.');
       return;
     }
 
@@ -126,74 +162,197 @@ export default function LahanScreen() {
       setAddress('');
       setIsAdding(false);
     } catch (err: any) {
-      setFormError(err.message || 'Gagal menyimpan data lahan ke server.');
+      setFormError(err.message || 'Gagal menyimpan data lahan.');
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const getUmur = (tanggalTanam: string) => {
-    try {
-      const start = new Date(tanggalTanam);
-      const now = new Date();
-      const diffTime = Math.abs(now.getTime() - start.getTime());
-      const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-      return isNaN(diffDays) || diffDays <= 0 ? 1 : diffDays;
-    } catch {
-      return 1;
-    }
-  };
+  const totalAreaSummary = useMemo(
+    () => computeTotalAreaSummary(lahanList),
+    [lahanList]
+  );
 
-  const formatTanggalIndo = (tglStr: string) => {
-    try {
-      const date = new Date(tglStr);
-      return date.toLocaleDateString('id-ID', {
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric',
-      });
-    } catch {
-      return tglStr;
-    }
-  };
+  const filteredLahan = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return lahanList.filter((l) => {
+      if (cropFilter !== 'Semua') {
+        const lower = l.tanaman.toLowerCase();
+        if (cropFilter === 'Padi' && !lower.includes('padi')) return false;
+        if (cropFilter === 'Jagung' && !lower.includes('jagung')) return false;
+        if (
+          cropFilter === 'Palawija' &&
+          (lower.includes('padi') || lower.includes('jagung'))
+        ) {
+          return false;
+        }
+      }
+      if (q) {
+        return (
+          l.nama.toLowerCase().includes(q) ||
+          l.tanaman.toLowerCase().includes(q) ||
+          (l.address || '').toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [lahanList, cropFilter, searchQuery]);
 
-  const avgHst =
-    lahanList.length > 0
-      ? Math.round(
-          lahanList.reduce((acc, l) => acc + getUmur(l.tanggalTanam), 0) /
-            lahanList.length
-        )
-      : 0;
+  const keyExtractor = useCallback((item: Lahan) => item.id, []);
 
-  const filteredLahan = lahanList.filter((l) => {
-    if (cropFilter === 'Semua') return true;
-    const lower = l.tanaman.toLowerCase();
-    if (cropFilter === 'Padi') return lower.includes('padi');
-    if (cropFilter === 'Jagung') return lower.includes('jagung');
-    return !lower.includes('padi') && !lower.includes('jagung');
-  });
+  const renderPlotItem = useCallback(
+    ({ item, index }: { item: Lahan; index: number }) => (
+      <LahanPlotCard
+        lahan={item}
+        index={index}
+        onPressDetail={handleOpenDetail}
+      />
+    ),
+    [handleOpenDetail]
+  );
+
+  const listHeader = useMemo(
+    () => (
+      <View style={styles.headerStack}>
+        {/* 1. Header Daftar Lahan + GPS Aktif Pill */}
+        <View style={styles.screenHeaderRow}>
+          <View style={styles.screenTitleCol}>
+            <Text style={styles.screenTitle}>Daftar Lahan</Text>
+            <Text style={styles.screenSubtitle}>{totalAreaSummary}</Text>
+          </View>
+
+          <View style={styles.gpsStatusPill}>
+            <MaterialCommunityIcons
+              name="crosshairs-gps"
+              size={14}
+              color={ThemeColors.primary}
+            />
+            <Text style={styles.gpsStatusText}>GPS Aktif</Text>
+          </View>
+        </View>
+
+        {error && lahanList.length > 0 && (
+          <ErrorState
+            compact
+            type={
+              apiStatus === 'offline'
+                ? 'offline'
+                : apiStatus === 'timeout'
+                  ? 'timeout'
+                  : 'error'
+            }
+            statusCode={statusCode}
+            message={error}
+            onRetry={onRefresh}
+            isRetrying={refreshing}
+          />
+        )}
+
+        {/* 2. Pill Search Bar */}
+        <View style={styles.searchPill}>
+          <MaterialCommunityIcons
+            name="magnify"
+            size={20}
+            color={ThemeColors.textSecondary}
+          />
+          <TextInput
+            style={styles.searchInput}
+            placeholder="Cari nama lahan, komoditas, atau alamat..."
+            placeholderTextColor={ThemeColors.textSecondary}
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            returnKeyType="search"
+          />
+          {searchQuery.length > 0 && (
+            <TouchableOpacity
+              onPress={() => setSearchQuery('')}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityLabel="Hapus pencarian"
+            >
+              <MaterialCommunityIcons
+                name="close-circle"
+                size={18}
+                color={ThemeColors.textMuted}
+              />
+            </TouchableOpacity>
+          )}
+        </View>
+
+        {/* 3. Horizontal Filter Chips */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.filterChipsRow}
+        >
+          {(
+            [
+              { key: 'Semua', label: `Semua (${lahanList.length})` },
+              { key: 'Padi', label: 'Padi' },
+              { key: 'Jagung', label: 'Jagung' },
+              { key: 'Palawija', label: 'Palawija' },
+            ] as { key: CropFilter; label: string }[]
+          ).map((chip) => {
+            const active = cropFilter === chip.key;
+            return (
+              <TouchableOpacity
+                key={chip.key}
+                style={[styles.filterChip, active && styles.filterChipActive]}
+                onPress={() => setCropFilter(chip.key)}
+                activeOpacity={0.8}
+              >
+                <Text
+                  style={[
+                    styles.filterChipText,
+                    active && styles.filterChipTextActive,
+                  ]}
+                >
+                  {chip.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+      </View>
+    ),
+    [
+      totalAreaSummary,
+      error,
+      lahanList.length,
+      apiStatus,
+      statusCode,
+      onRefresh,
+      refreshing,
+      searchQuery,
+      cropFilter,
+    ]
+  );
 
   if (isLoading && !refreshing) {
     return (
       <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color={ThemeColors.primaryContainer} />
-        <Text style={styles.loadingText}>Memuat inventaris petak lahan...</Text>
+        <ActivityIndicator size="large" color={ThemeColors.primary} />
+        <Text style={styles.loadingText}>Memuat data lahan...</Text>
       </View>
     );
   }
 
-  // Error / Offline / Timeout Full Screen State
   if (error && (isSimulationActive || lahanList.length === 0)) {
     return (
       <ScrollView
         style={styles.container}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          {
+            paddingTop: Math.max(insets.top, 16) + 12,
+            paddingBottom: 112,
+          },
+        ]}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
-            colors={[ThemeColors.primaryContainer]}
-            tintColor={ThemeColors.primaryContainer}
+            colors={[ThemeColors.primary]}
+            tintColor={ThemeColors.primary}
           />
         }
       >
@@ -219,379 +378,67 @@ export default function LahanScreen() {
       style={styles.keyboardContainer}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <ScrollView
+      <FlatList
+        data={filteredLahan}
+        keyExtractor={keyExtractor}
+        renderItem={renderPlotItem}
+        ListHeaderComponent={listHeader}
+        ListEmptyComponent={
+          !isAdding ? (
+            <AppCard style={styles.emptyCard}>
+              <EmptyState
+                iconName="sprout-outline"
+                title={
+                  searchQuery.trim()
+                    ? 'Lahan tidak ditemukan'
+                    : 'Belum ada lahan terdaftar'
+                }
+                description={
+                  searchQuery.trim()
+                    ? 'Coba ubah kata kunci pencarian atau pilih filter komoditas lain.'
+                    : 'Tambahkan petak sawah atau kebun pertama Anda untuk mulai mencatat.'
+                }
+                action={
+                  !searchQuery.trim() ? (
+                    <PrimaryButton
+                      title="Tambah Lahan"
+                      onPress={() => setIsAdding(true)}
+                    />
+                  ) : undefined
+                }
+              />
+            </AppCard>
+          ) : undefined
+        }
         style={styles.container}
         contentContainerStyle={[
           styles.scrollContent,
           {
-            paddingBottom: Math.max(insets.bottom, 16) + 28,
+            paddingTop: Math.max(insets.top, 16) + 10,
+            paddingBottom: Math.max(insets.bottom, 16) + 112,
           },
         ]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
+        initialNumToRender={6}
+        maxToRenderPerBatch={6}
+        windowSize={5}
+        removeClippedSubviews={Platform.OS === 'android'}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
-            colors={[ThemeColors.primaryContainer]}
-            tintColor={ThemeColors.primaryContainer}
+            colors={[ThemeColors.primary]}
+            tintColor={ThemeColors.primary}
           />
         }
-      >
-      {/* Network Error Alert Banner saat data terakhir di memori dipertahankan */}
-      {error && lahanList.length > 0 && (
-        <View style={{ marginBottom: 14 }}>
-          <ErrorState
-            compact
-            type={
-              apiStatus === 'offline'
-                ? 'offline'
-                : apiStatus === 'timeout'
-                  ? 'timeout'
-                  : 'error'
-            }
-            statusCode={statusCode}
-            message={error}
-            onRetry={onRefresh}
-            isRetrying={refreshing}
-          />
-        </View>
-      )}
-      {/* 1. Top Section: Inventaris Petak Lahan (Modern Agritech Precision) */}
-      <View style={styles.inventoryCard}>
-        <View style={styles.inventoryHeader}>
-          <View style={styles.inventoryHeaderLeft}>
-            <View style={styles.inventoryIconBox}>
-              <MaterialCommunityIcons
-                name="sprout"
-                size={19}
-                color="#135D43"
-              />
-            </View>
-            <View>
-              <Text style={styles.inventoryTitle}>Inventaris Petak Lahan</Text>
-              <Text style={styles.inventorySubtitle}>
-                Monitoring berkala kondisi fisik agro-lahan
-              </Text>
-            </View>
-          </View>
+      />
 
-          <View style={styles.activePill}>
-            <View style={styles.activeDot} />
-            <Text style={styles.activePillText}>Aktif</Text>
-          </View>
-        </View>
-
-        {/* 3-Column Metrics Grid */}
-        <View style={styles.inventoryGrid}>
-          <View style={styles.inventoryMetricBox}>
-            <Text style={styles.inventoryMetricLabel}>Total Lahan</Text>
-            <Text style={styles.inventoryMetricValue}>
-              {lahanList.length} Petak
-            </Text>
-            <Text style={styles.inventoryMetricSub}>1.8 Ha Terdata</Text>
-          </View>
-
-          <View style={styles.inventoryMetricBox}>
-            <Text style={styles.inventoryMetricLabel}>Rata-rata Umur</Text>
-            <Text style={styles.inventoryMetricValue}>{avgHst} HST</Text>
-            <Text style={styles.inventoryMetricSub}>Hari Sesudah Tanam</Text>
-          </View>
-
-          <View style={styles.inventoryMetricBox}>
-            <Text style={styles.inventoryMetricLabel}>Status Irigasi</Text>
-            <Text style={[styles.inventoryMetricValue, { color: '#006C49' }]}>
-              Optimal
-            </Text>
-            <Text style={[styles.inventoryMetricSub, { color: '#00714D' }]}>
-              100% Tercukupi
-            </Text>
-          </View>
-        </View>
-      </View>
-
-      {/* 2. Filter Controls (Clean Chips Row) */}
-      <View style={styles.controlsBlock}>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.filterChipsRow}
-        >
-          <TouchableOpacity
-            style={styles.filterSquareBtn}
-            onPress={() => setCropFilter('Semua')}
-            activeOpacity={0.8}
-            accessibilityLabel="Reset filter komoditas"
-          >
-            <MaterialCommunityIcons
-              name="tune-variant"
-              size={18}
-              color={cropFilter === 'Semua' ? '#006C49' : ThemeColors.textSecondary}
-            />
-          </TouchableOpacity>
-          {(
-            [
-              { key: 'Semua', label: `Semua (${lahanList.length})` },
-              { key: 'Padi', label: 'Padi' },
-              { key: 'Jagung', label: 'Jagung' },
-              { key: 'Palawija', label: 'Palawija' },
-            ] as { key: CropFilter; label: string }[]
-          ).map((chip) => {
-            const active = cropFilter === chip.key;
-            return (
-              <TouchableOpacity
-                key={chip.key}
-                style={[
-                  styles.filterChip,
-                  active && styles.filterChipActive,
-                ]}
-                onPress={() => setCropFilter(chip.key)}
-                activeOpacity={0.8}
-              >
-                <Text
-                  style={[
-                    styles.filterChipText,
-                    active && styles.filterChipTextActive,
-                  ]}
-                >
-                  {chip.label}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </ScrollView>
-      </View>
-
-      {/* 4. Daftar Petak Aktif Heading */}
-      <View style={styles.sectionHeadingRow}>
-        <Text style={styles.sectionHeadingTitle}>Daftar Petak Aktif</Text>
-        <Text style={styles.sectionHeadingMeta}>Update 10m lalu</Text>
-      </View>
-
-      {/* Empty State */}
-      {filteredLahan.length === 0 && !isAdding && (
-        <AppCard style={styles.emptyCard}>
-          <EmptyState
-            iconName="sprout-outline"
-            title="Belum Ada Lahan Terdaftar"
-            description="Tambahkan petak sawah atau kebun pertama Anda untuk mulai memantau siklus tanam."
-            action={
-              <PrimaryButton
-                title="+ Tambah Petak Baru"
-                onPress={() => setIsAdding(true)}
-              />
-            }
-          />
-        </AppCard>
-      )}
-
-      {/* 5. Plot Cards List */}
-      <View style={styles.cardsStack}>
-        {filteredLahan.map((lahan, idx) => {
-          const hst = getUmur(lahan.tanggalTanam);
-          const totalCycle = lahan.tanaman.toLowerCase().includes('jagung')
-            ? 95
-            : 115;
-          const pct = Math.min(
-            100,
-            Math.max(8, Math.round((hst / totalCycle) * 100))
-          );
-          const isCorn = lahan.tanaman.toLowerCase().includes('jagung');
-
-          return (
-            <View key={lahan.id} style={styles.plotCard}>
-              {/* Card Header */}
-              <View style={styles.plotHeaderRow}>
-                <View style={styles.plotHeaderLeft}>
-                  <View style={styles.plotIconBox}>
-                    <MaterialCommunityIcons
-                      name={isCorn ? 'corn' : 'grass'}
-                      size={24}
-                      color="#135D43"
-                    />
-                  </View>
-                  <View style={styles.plotTitleCol}>
-                    <Text style={styles.plotNameText}>{lahan.nama}</Text>
-                    <Text style={styles.plotCropText}>{lahan.tanaman}</Text>
-                    {(lahan.address || (lahan.latitude && lahan.longitude)) && (
-                      <View style={styles.plotLocationRow}>
-                        <MaterialCommunityIcons
-                          name="map-marker-outline"
-                          size={12}
-                          color="#006C49"
-                        />
-                        <Text style={styles.plotLocationText} numberOfLines={1}>
-                          {lahan.address || `${lahan.latitude?.toFixed(4)}, ${lahan.longitude?.toFixed(4)}`}
-                        </Text>
-                      </View>
-                    )}
-                  </View>
-                </View>
-
-                <View
-                  style={[
-                    styles.phaseBadge,
-                    isCorn ? styles.phaseBadgeAmber : styles.phaseBadgeMint,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.phaseBadgeText,
-                      isCorn
-                        ? styles.phaseBadgeTextAmber
-                        : styles.phaseBadgeTextMint,
-                    ]}
-                  >
-                    {isCorn ? 'Fase Pembungaan (V6)' : 'Fase Vegetatif Aktif'}
-                  </Text>
-                </View>
-              </View>
-
-              {/* Lifecycle Progress */}
-              <View style={styles.lifecycleBox}>
-                <View style={styles.lifecycleTopRow}>
-                  <View style={styles.lifecycleDateRow}>
-                    <MaterialCommunityIcons
-                      name="calendar-blank-outline"
-                      size={14}
-                      color={ThemeColors.textSecondary}
-                    />
-                    <Text style={styles.lifecycleDateText}>
-                      Tanam: {formatTanggalIndo(lahan.tanggalTanam)}
-                    </Text>
-                  </View>
-                  <Text style={styles.lifecycleHstText}>
-                    {hst} / {totalCycle} HST ({pct}%)
-                  </Text>
-                </View>
-                <View style={styles.lifecycleTrack}>
-                  <View
-                    style={[styles.lifecycleFill, { width: `${pct}%` }]}
-                  />
-                </View>
-              </View>
-
-              {/* Visualisasi Peta Lahan Statis (react-native-maps) */}
-              <LahanMapView
-                latitude={lahan.latitude}
-                longitude={lahan.longitude}
-                namaLahan={lahan.nama}
-                address={lahan.address}
-                height={125}
-                style={{ marginVertical: 2 }}
-              />
-
-              {/* Matrix Detail Parameter (Dipindahkan dari Sorotan Petak Utama Beranda) */}
-              <View style={styles.matrixGrid}>
-                <View style={styles.matrixBox}>
-                  <Text style={styles.matrixLabel}>Luas Efektif</Text>
-                  <Text style={styles.matrixValue}>{lahan.luas}</Text>
-                </View>
-                <View style={styles.matrixBox}>
-                  <Text style={styles.matrixLabel}>Kebutuhan Air</Text>
-                  <Text style={styles.matrixValue} numberOfLines={1}>
-                    {idx % 2 === 0 ? '4.200 L/hr' : '3.800 L/hr'}
-                  </Text>
-                </View>
-                <View style={styles.matrixBox}>
-                  <Text style={styles.matrixLabel}>Status Nutrisi</Text>
-                  <Text style={[styles.matrixValue, { color: '#006C49' }]}>
-                    Optimal N-P-K
-                  </Text>
-                </View>
-                <View style={styles.matrixBox}>
-                  <Text style={styles.matrixLabel}>Prediksi Panen</Text>
-                  <Text style={styles.matrixValue}>
-                    {idx % 2 === 0 ? '28 Nov 2026' : '22 Des 2026'}
-                  </Text>
-                </View>
-              </View>
-
-              {/* Actions */}
-              <View style={styles.plotActionsRow}>
-                <TouchableOpacity
-                  style={styles.plotActionSecondary}
-                  onPress={() => router.push('/(tabs)/jadwal')}
-                  activeOpacity={0.8}
-                >
-                  <MaterialCommunityIcons
-                    name="calendar-month-outline"
-                    size={16}
-                    color="#135D43"
-                  />
-                  <Text style={styles.plotActionSecondaryText}>
-                    Buka Jadwal
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.plotActionPrimaryTint}
-                  onPress={() => router.push('/(tabs)/jurnal')}
-                  activeOpacity={0.8}
-                >
-                  <Text style={styles.plotActionPrimaryTintText}>
-                    Detail & Jurnal
-                  </Text>
-                  <MaterialCommunityIcons
-                    name="arrow-right"
-                    size={16}
-                    color="#135D43"
-                  />
-                </TouchableOpacity>
-              </View>
-            </View>
-          );
-        })}
-      </View>
-
-      {/* 6. Kartu Rekomendasi Agronomi / Rotasi Tanam */}
-      <View style={styles.agronomistCard}>
-        <View style={styles.agronomistCircle}>
-          <MaterialCommunityIcons name="leaf" size={20} color="#002113" />
-        </View>
-        <View style={styles.agronomistTextCol}>
-          <View style={styles.agronomistTagRow}>
-            <Text style={styles.agronomistTag}>WAWASAN AGRONOM</Text>
-            <View style={styles.agronomistDot} />
-            <Text style={styles.agronomistSubtag}>Rotasi Lahan</Text>
-          </View>
-          <Text style={styles.agronomistBody}>
-            <Text style={styles.agronomistBold}>
-              Rekomendasi Musim Berikutnya:{' '}
-            </Text>
-            Rotasi tanaman{' '}
-            <Text style={{ color: '#006C49', fontWeight: '600' }}>Kedelai</Text>{' '}
-            disarankan untuk pemulihan kandungan nitrogen tanah pasca panen di
-            petak sawah utama.
-          </Text>
-        </View>
-      </View>
-
-      {/* 7. Quick Tip Footer Card */}
-      <View style={styles.satelliteFooterCard}>
-        <View style={styles.satelliteLeft}>
-          <MaterialCommunityIcons
-            name="satellite-variant"
-            size={18}
-            color="#006C49"
-          />
-          <Text style={styles.satelliteText}>
-            Data petak lahan tersinkronisasi ke Cloud REST API
-          </Text>
-        </View>
-        <TouchableOpacity onPress={onRefresh} activeOpacity={0.75}>
-          <Text style={styles.satelliteSyncText}>Sinkronkan</Text>
-        </TouchableOpacity>
-      </View>
-
-      <View style={{ height: 40 }} />
-      </ScrollView>
-
-      {/* Floating Action Button (FAB) */}
+      {/* FAB 52x52 di atas Floating Pill Tab Bar (bottom: 96, right: 16) */}
       <TouchableOpacity
         style={[
           styles.fabButton,
-          { bottom: Math.max(insets.bottom, 16) + 16 },
+          { bottom: Math.max(insets.bottom + 82, 96) },
         ]}
         onPress={() => {
           setIsAdding(true);
@@ -601,63 +448,48 @@ export default function LahanScreen() {
         accessibilityRole="button"
         accessibilityLabel="Tambah petak lahan baru"
       >
-        <MaterialCommunityIcons name="plus" size={28} color="#FFFFFF" />
+        <MaterialCommunityIcons name="plus" size={26} color="#FFFFFF" />
       </TouchableOpacity>
 
-      {/* Form Modal (Progressive Disclosure Bottom Sheet) */}
+      {/* Form Modal Tambah Lahan */}
       <FormModal
         visible={isAdding}
         onClose={() => {
           setIsAdding(false);
           setFormError(null);
         }}
-        title="Tambah Petak Lahan Baru"
-        subtitle="Input inventaris lahan pertanian"
-        iconName="sprout"
+        title="Tambah Lahan Baru"
+        subtitle="Isi informasi petak dan komoditas yang ditanam"
       >
         {formError && (
           <View style={styles.errorBox}>
             <MaterialCommunityIcons
-              name="alert-circle"
+              name="alert-circle-outline"
               size={16}
-              color={ThemeColors.loss}
+              color={ThemeColors.error}
             />
             <Text style={styles.errorBoxText}>{formError}</Text>
           </View>
         )}
 
         <FormInput
-          label="Nama Petak Lahan"
-          placeholder="cth: Blok Sawah Barat"
+          label="Nama lahan"
+          placeholder="Contoh: Blok Sawah Barat"
           value={nama}
           onChangeText={setNama}
-          leftIcon={
-            <MaterialCommunityIcons
-              name="sign-direction"
-              size={18}
-              color={ThemeColors.textMuted}
-            />
-          }
         />
 
         <FormInput
-          label="Luas Area"
-          placeholder="cth: 1.2 Ha atau 800 m²"
+          label="Luas area"
+          placeholder="Contoh: 1.2 Ha atau 800 m²"
           value={luas}
           onChangeText={setLuas}
-          leftIcon={
-            <MaterialCommunityIcons
-              name="ruler-square"
-              size={18}
-              color={ThemeColors.textMuted}
-            />
-          }
         />
 
         <View style={styles.cropSelectorSection}>
-          <Text style={styles.cropSectionLabel}>Pilih Komoditas Cepat</Text>
+          <Text style={styles.cropSectionLabel}>Pilih cepat komoditas</Text>
           <View style={styles.cropChipsRow}>
-            {predefinedCrops.map((crop) => {
+            {PREDEFINED_CROPS.map((crop) => {
               const isSelected = tanaman === crop;
               return (
                 <TouchableOpacity
@@ -684,36 +516,19 @@ export default function LahanScreen() {
         </View>
 
         <FormInput
-          label="Atau Ketik Jenis Tanaman Kustom"
-          placeholder="cth: Kedelai Hitam, Bawang Merah"
+          label="Atau tulis komoditas lain"
+          placeholder="Contoh: Kedelai, Bawang Merah"
           value={tanaman}
           onChangeText={setTanaman}
-          leftIcon={
-            <MaterialCommunityIcons
-              name="sprout-outline"
-              size={18}
-              color={ThemeColors.textMuted}
-            />
-          }
         />
 
-        {/* Section Location-Based Services (LBS) */}
         <View style={styles.locationSection}>
           <View style={styles.locationHeaderRow}>
-            <Text style={styles.locationSectionLabel}>
-              Titik Koordinat & Alamat Lahan (GPS)
-            </Text>
+            <Text style={styles.locationSectionLabel}>Lokasi lahan (GPS)</Text>
             {latitude !== null && longitude !== null && (
-              <View style={styles.coordsBadge}>
-                <MaterialCommunityIcons
-                  name="check-circle"
-                  size={12}
-                  color="#006C49"
-                />
-                <Text style={styles.coordsBadgeText}>
-                  {latitude.toFixed(4)}, {longitude.toFixed(4)}
-                </Text>
-              </View>
+              <Text style={styles.coordsBadgeText}>
+                {latitude.toFixed(4)}, {longitude.toFixed(4)}
+              </Text>
             )}
           </View>
 
@@ -729,19 +544,17 @@ export default function LahanScreen() {
               <>
                 <ActivityIndicator
                   size="small"
-                  color="#006C49"
+                  color={ThemeColors.primary}
                   style={{ marginRight: 8 }}
                 />
-                <Text style={styles.locationBtnText}>
-                  Mendeteksi Koordinat GPS...
-                </Text>
+                <Text style={styles.locationBtnText}>Mendeteksi lokasi...</Text>
               </>
             ) : (
               <>
                 <MaterialCommunityIcons
                   name="crosshairs-gps"
-                  size={18}
-                  color="#006C49"
+                  size={17}
+                  color={ThemeColors.primary}
                   style={{ marginRight: 8 }}
                 />
                 <Text style={styles.locationBtnText}>
@@ -753,31 +566,17 @@ export default function LahanScreen() {
         </View>
 
         <FormInput
-          label="Alamat Lahan (Auto-Fill / Kustom)"
-          placeholder="cth: Kp. Babakan, Cisaat, Sukabumi"
+          label="Alamat lahan"
+          placeholder="Contoh: Kp. Babakan, Cisaat, Sukabumi"
           value={address}
           onChangeText={setAddress}
-          leftIcon={
-            <MaterialCommunityIcons
-              name="map-marker-outline"
-              size={18}
-              color={ThemeColors.textMuted}
-            />
-          }
         />
 
         <PrimaryButton
-          title="Simpan Data Lahan"
+          title="Simpan Lahan"
           onPress={handleAdd}
           loading={isSubmitting}
           disabled={isSubmitting}
-          leftIcon={
-            <MaterialCommunityIcons
-              name="check-circle-outline"
-              size={18}
-              color="#FFFFFF"
-            />
-          }
         />
       </FormModal>
     </KeyboardAvoidingView>
@@ -797,10 +596,10 @@ const styles = StyleSheet.create({
     padding: Spacing.xl,
   },
   loadingText: {
-    marginTop: Spacing.md,
-    fontSize: 14,
+    marginTop: 12,
+    fontSize: 13.5,
+    fontFamily: FontFamilies.bodyMedium,
     color: ThemeColors.textSecondary,
-    fontWeight: '600',
   },
   container: {
     flex: 1,
@@ -808,164 +607,122 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingHorizontal: Spacing.margin,
-    paddingTop: Spacing.md,
-    paddingBottom: 28,
   },
-  inventoryCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: Radius.lg,
-    padding: Spacing.md,
-    marginBottom: Spacing.md,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-  },
-  inventoryHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 12,
-  },
-  inventoryHeaderLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    flex: 1,
-  },
-  inventoryIconBox: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-    backgroundColor: ThemeColors.surfaceLow,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  inventoryTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: ThemeColors.text,
-  },
-  inventorySubtitle: {
-    fontSize: 11.5,
-    color: ThemeColors.textSecondary,
-    marginTop: 1,
-  },
-  activePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(111, 251, 190, 0.30)',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: Radius.full,
-    gap: 5,
-  },
-  activeDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#006C49',
-  },
-  activePillText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#005236',
-  },
-  inventoryGrid: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  inventoryMetricBox: {
-    flex: 1,
-    minWidth: 0,
-    backgroundColor: ThemeColors.surfaceLow,
-    borderRadius: 12,
-    padding: 10,
-    justifyContent: 'space-between',
-  },
-  inventoryMetricLabel: {
-    fontSize: 10.5,
-    color: ThemeColors.textSecondary,
-    fontWeight: '600',
-  },
-  inventoryMetricValue: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: ThemeColors.primaryDark,
-    marginTop: 4,
-  },
-  inventoryMetricSub: {
-    fontSize: 10,
-    color: ThemeColors.textMuted,
-    marginTop: 1,
-  },
-  controlsBlock: {
+  headerStack: {
+    gap: 14,
     marginBottom: 14,
   },
-  fabButton: {
-    position: 'absolute',
-    right: 20,
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: '#006C49',
+  screenHeaderRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    elevation: 4,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 4,
-    zIndex: 99,
+    justifyContent: 'space-between',
+    gap: 12,
   },
-  filterSquareBtn: {
-    width: 40,
-    height: 34,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
+  screenTitleCol: {
+    flex: 1,
+    gap: 2,
+  },
+  screenTitle: {
+    fontSize: 22,
+    fontFamily: FontFamilies.displayBold,
+    fontWeight: '700',
+    color: ThemeColors.text,
+    letterSpacing: -0.3,
+  },
+  screenSubtitle: {
+    fontSize: 13,
+    fontFamily: FontFamilies.bodyRegular,
+    color: ThemeColors.textSecondary,
+    fontVariant: ['tabular-nums'],
+  },
+  gpsStatusPill: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 6,
+    gap: 5,
+    backgroundColor: ThemeColors.surfaceSage,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: Radius.full,
+  },
+  gpsStatusText: {
+    fontSize: 11,
+    fontFamily: FontFamilies.bodySemiBold,
+    fontWeight: '600',
+    color: ThemeColors.primary,
+  },
+  searchPill: {
+    height: 46,
+    borderRadius: Radius.full,
+    backgroundColor: ThemeColors.surface,
+    borderWidth: 1,
+    borderColor: ThemeColors.outline,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    gap: 8,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 14,
+    fontFamily: FontFamilies.bodyRegular,
+    color: ThemeColors.text,
+    paddingVertical: 0,
   },
   filterChipsRow: {
     gap: 8,
-    paddingVertical: 2,
+    paddingRight: 4,
   },
   filterChip: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
     borderRadius: Radius.full,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: ThemeColors.surface,
     borderWidth: 1,
-    borderColor: ThemeColors.border,
+    borderColor: ThemeColors.outline,
   },
   filterChipActive: {
-    backgroundColor: '#135D43',
-    borderColor: '#135D43',
+    backgroundColor: ThemeColors.primary,
+    borderColor: ThemeColors.primary,
   },
   filterChipText: {
     fontSize: 12,
+    fontFamily: FontFamilies.bodySemiBold,
     fontWeight: '600',
     color: ThemeColors.textSecondary,
   },
   filterChipTextActive: {
-    color: '#FFFFFF',
-    fontWeight: '700',
+    color: ThemeColors.onPrimary,
   },
+  emptyCard: {
+    padding: 20,
+    borderRadius: Radius.card,
+  },
+  fabButton: {
+    position: 'absolute',
+    right: 16,
+    width: 52,
+    height: 52,
+    borderRadius: Radius.full,
+    backgroundColor: ThemeColors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...Shadows.fab,
+  },
+  // Modal Form Styles
   errorBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FEF2F2',
-    padding: 10,
-    borderRadius: 10,
-    marginBottom: 12,
-    gap: 6,
+    gap: 8,
+    backgroundColor: ThemeColors.errorContainer,
+    borderRadius: Radius.md,
+    padding: 12,
+    marginBottom: 14,
   },
   errorBoxText: {
-    fontSize: 12,
-    color: ThemeColors.loss,
-    fontWeight: '600',
     flex: 1,
+    fontSize: 13,
+    color: ThemeColors.onErrorContainer,
+    fontWeight: '500',
   },
   cropSelectorSection: {
     marginBottom: 14,
@@ -985,10 +742,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: Radius.full,
-    backgroundColor: ThemeColors.surfaceLow,
+    backgroundColor: ThemeColors.surface,
+    borderWidth: 1,
+    borderColor: ThemeColors.outline,
   },
   cropChipSelected: {
-    backgroundColor: '#135D43',
+    backgroundColor: ThemeColors.primary,
+    borderColor: ThemeColors.primary,
   },
   cropChipText: {
     fontSize: 12,
@@ -996,325 +756,45 @@ const styles = StyleSheet.create({
     color: ThemeColors.textSecondary,
   },
   cropChipTextSelected: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-  },
-  sectionHeadingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 10,
-  },
-  sectionHeadingTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: ThemeColors.text,
-  },
-  sectionHeadingMeta: {
-    fontSize: 11,
-    color: ThemeColors.textSecondary,
-    fontWeight: '600',
-  },
-  emptyCard: {
-    padding: Spacing.xl,
-    alignItems: 'center',
-    marginBottom: 14,
-  },
-  cardsStack: {
-    gap: 14,
-    marginBottom: 16,
-  },
-  plotCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: Radius.lg,
-    padding: Spacing.md,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    gap: 12,
-  },
-  plotHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  plotHeaderLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    flex: 1,
-  },
-  plotIconBox: {
-    width: 46,
-    height: 46,
-    borderRadius: 12,
-    backgroundColor: ThemeColors.surfaceLow,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  plotTitleCol: {
-    flex: 1,
-  },
-  plotNameText: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: ThemeColors.text,
-  },
-  plotCropText: {
-    fontSize: 12.5,
-    color: ThemeColors.textSecondary,
-    marginTop: 2,
-  },
-  plotLocationRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    marginTop: 3,
-  },
-  plotLocationText: {
-    fontSize: 11,
-    color: '#006C49',
-    fontWeight: '500',
-    flex: 1,
-  },
-  phaseBadge: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: Radius.full,
-  },
-  phaseBadgeMint: {
-    backgroundColor: 'rgba(111, 251, 190, 0.35)',
-  },
-  phaseBadgeAmber: {
-    backgroundColor: '#FEF3C7',
-  },
-  phaseBadgeText: {
-    fontSize: 10.5,
-    fontWeight: '700',
-  },
-  phaseBadgeTextMint: {
-    color: '#005236',
-  },
-  phaseBadgeTextAmber: {
-    color: '#78350F',
-  },
-  lifecycleBox: {
-    backgroundColor: ThemeColors.surfaceLow,
-    borderRadius: 12,
-    padding: 12,
-    gap: 8,
-  },
-  lifecycleTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  lifecycleDateRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  lifecycleDateText: {
-    fontSize: 11,
-    color: ThemeColors.textSecondary,
-    fontWeight: '600',
-  },
-  lifecycleHstText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#135D43',
-  },
-  lifecycleTrack: {
-    height: 8,
-    backgroundColor: ThemeColors.surfaceHigh,
-    borderRadius: Radius.full,
-    overflow: 'hidden',
-  },
-  lifecycleFill: {
-    height: '100%',
-    backgroundColor: '#135D43',
-    borderRadius: Radius.full,
-  },
-  matrixGrid: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  matrixBox: {
-    flex: 1,
-    backgroundColor: 'rgba(242, 243, 255, 0.65)',
-    borderRadius: 12,
-    padding: 10,
-  },
-  matrixLabel: {
-    fontSize: 10.5,
-    color: ThemeColors.textMuted,
-    fontWeight: '600',
-    marginBottom: 2,
-  },
-  matrixValue: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: ThemeColors.text,
-  },
-  plotActionsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingTop: 2,
-  },
-  plotActionSecondary: {
-    height: 36,
-    paddingHorizontal: 14,
-    borderRadius: 9,
-    backgroundColor: ThemeColors.surfaceLow,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  plotActionSecondaryText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#135D43',
-  },
-  plotActionPrimaryTint: {
-    height: 36,
-    paddingHorizontal: 14,
-    borderRadius: 9,
-    backgroundColor: 'rgba(19, 93, 67, 0.10)',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-  },
-  plotActionPrimaryTintText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#135D43',
-  },
-  agronomistCard: {
-    backgroundColor: '#F8FAFC',
-    borderRadius: Radius.lg,
-    padding: Spacing.md,
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 12,
-    marginBottom: 12,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-  },
-  agronomistCircle: {
-    width: 40,
-    height: 40,
-    borderRadius: Radius.full,
-    backgroundColor: '#6FFBBE',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  agronomistTextCol: {
-    flex: 1,
-    gap: 4,
-  },
-  agronomistTagRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  agronomistTag: {
-    fontSize: 10.5,
-    fontWeight: '700',
-    color: '#006C49',
-    letterSpacing: 0.5,
-  },
-  agronomistDot: {
-    width: 4,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: '#006C49',
-  },
-  agronomistSubtag: {
-    fontSize: 11,
-    color: ThemeColors.textSecondary,
-    fontWeight: '600',
-  },
-  agronomistBody: {
-    fontSize: 13.5,
-    color: ThemeColors.text,
-    lineHeight: 19,
-  },
-  agronomistBold: {
-    fontWeight: '700',
-    color: ThemeColors.primaryDark,
-  },
-  satelliteFooterCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  satelliteLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    flex: 1,
-  },
-  satelliteText: {
-    fontSize: 12,
-    color: ThemeColors.textSecondary,
-    flex: 1,
-  },
-  satelliteSyncText: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    color: ThemeColors.primaryDark,
+    color: ThemeColors.onPrimary,
   },
   locationSection: {
-    marginBottom: 12,
+    marginBottom: 14,
   },
   locationHeaderRow: {
     flexDirection: 'row',
-    alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 6,
+    alignItems: 'center',
+    marginBottom: 8,
   },
   locationSectionLabel: {
     fontSize: 12,
     fontWeight: '600',
     color: ThemeColors.text,
   },
-  coordsBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#E6F4EA',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: Radius.full,
-    gap: 4,
-  },
   coordsBadgeText: {
-    fontSize: 10.5,
-    fontWeight: '700',
-    color: '#006C49',
+    fontSize: 11,
+    fontWeight: '600',
+    color: ThemeColors.primary,
+    fontVariant: ['tabular-nums'],
   },
   locationBtn: {
+    height: 44,
+    borderRadius: Radius.md,
+    backgroundColor: ThemeColors.surfaceSage,
+    borderWidth: 1,
+    borderColor: ThemeColors.outline,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 10,
     paddingHorizontal: 14,
-    borderRadius: Radius.md,
-    backgroundColor: '#F0FDF4',
-    borderWidth: 1,
-    borderColor: '#BBF7D0',
   },
   locationBtnDisabled: {
     opacity: 0.6,
   },
   locationBtnText: {
-    fontSize: 12.5,
-    fontWeight: '700',
-    color: '#006C49',
+    fontSize: 13,
+    fontWeight: '600',
+    color: ThemeColors.primary,
   },
 });

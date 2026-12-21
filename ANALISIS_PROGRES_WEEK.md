@@ -23,6 +23,7 @@ Berdasarkan pemeriksaan langsung terhadap struktur kode sumber aplikasi **Harian
 | **Week 6** | *From Fragile to Reliable API*: Error, Timeout & Offline (Sprint 05) | **100% Selesai** | Timeout `AbortController` (12 detik), klasifikasi status HTTP (2xx/4xx/5xx) & offline, komponen `ErrorState` dengan tombol *Coba Lagi*, prinsip tidak menampilkan data saat gagal, serta modal simulator demo di header. |
 | **Week 7** | *From API to Device Sensor*: Accelerometer & Shake | **100% Selesai** | Integrasi `expo-sensors` (interval 100ms, cleanup anti-memory leak), tampilan real-time sumbu X/Y/Z (`.toFixed(2)`), kalkulasi magnitudo vektor $\sqrt{x^2+y^2+z^2}$, threshold 1.20g & 1.78g, `Vibration.vibrate(400)`, serta fitur *Shake-to-Refresh* (`refetchAll()`). |
 | **Week 8** | *Multi-Threading, Asynchronous & Catatan Panen REST API* | **100% Selesai** | Pemisahan thread non-blocking, Tri-State (`data`, `loading`, `error`, `refreshing`), FlatList + `RefreshControl` (`#16A34A`), `AbortController` cleanup di `useEffect`, `useAddHarvest` (POST + `isSubmitting` + optimistic update), serta `useUpdateHarvest` (PATCH parsial `isCompleted` Draft $\leftrightarrow$ Selesai + immutable update). |
+| **Week 13** | *Performance Optimization & Memory Management* (Sprint 11) | **100% Selesai** | Telemetry performa real-time (`usePerformanceMonitor`, `PerformanceMonitorCard`, `perfRegistry`) + snapshot Before/After, perbaikan re-render 10Hz `BerandaScreen` (headless accelerometer), Context splitting (`LifecycleContext`) & memoisasi 3 Context, ekstraksi `React.memo` card + singleton formatter, cleanup penuh timer/`AbortSignal`/`AbortController`, migrasi `FlatList` (`lahan`, `jadwal`, `jurnal`, `panen`), Android `MapView` `liteMode`, serta pembersihan aset template tidak terpakai (~446 KB). |
 
 ---
 
@@ -104,6 +105,27 @@ Implementasi komputasi asinkron dan operasi REST API pada modul Catatan Panen Ha
   * Fungsi `toggleHarvestStatus(id, currentStatus)` mengirim request `PATCH` parsial hanya untuk atribut `isCompleted` (`selesai`).
   * Menerapkan pembaruan state lokal secara *immutable* menggunakan `.map()` (`Draft` $\leftrightarrow$ `Selesai Dipanen`) dan menampilkan `Alert.alert('Kesalahan Pengoperasian', ...)` jika koneksi bermasalah.
   * Kartu pada [src/app/(tabs)/panen.tsx](src/app/(tabs)/panen.tsx) dilengkapi tombol badge status interaktif untuk mengubah status seketika.
+
+---
+
+### 8. Week 13: Performance Optimization & Memory Management — Sprint 11 (100% Selesai)
+Implementasi optimasi performa, efisiensi rendering, dan pencegahan *memory leak* (*From Slow App to Optimized App*) telah diterapkan secara menyeluruh:
+* **Task 01 — Monitor Performance & Baseline Measurement:**
+  * Modul telemetry ringan [src/utils/perfRegistry.ts](src/utils/perfRegistry.ts) melacak *render count* komponen dan *Active Resources Registry* (listener, sensor, timer/RAF, in-flight request) di luar React state agar bebas overhead.
+  * Custom hook [src/hooks/usePerformanceMonitor.ts](src/hooks/usePerformanceMonitor.ts) mengukur live **FPS**, durasi frame (ms), estimasi beban **JS CPU**, dan **Memory / Heap (MB)** berbasis `requestAnimationFrame` dengan cleanup `cancelAnimationFrame`, serta mendukung penyimpanan snapshot **Baseline (Sebelum)** dan **Sesudah Optimasi** di `AsyncStorage` (`ht_perf_snapshots_v1`).
+  * Panel [src/components/PerformanceMonitorCard.tsx](src/components/PerformanceMonitorCard.tsx) ditampilkan di [src/app/profil.tsx](src/app/profil.tsx) (dan dapat diakses cepat dari modal diagnostik pada [src/components/ApiDiagnosticModal.tsx](src/components/ApiDiagnosticModal.tsx)).
+* **Task 02 — Rendering Optimization:**
+  * **Eliminasi Re-render 10×/detik di Beranda:** Opsi `headless: true` ditambahkan pada [src/hooks/useAccelerometer.ts](src/hooks/useAccelerometer.ts) dan diaktifkan di [src/app/(tabs)/index.tsx](src/app/(tabs)/index.tsx) sehingga deteksi goncangan tetap berjalan tanpa memanggil `setData()` setiap 100ms.
+  * **Context Splitting & Memoization:** State `AppState` & `lifecycleLogs` dipisahkan ke [src/context/LifecycleContext.tsx](src/context/LifecycleContext.tsx) agar transisi foreground/background tidak memicu re-render massal 5 tab. Nilai `value` dan handler pada [src/context/AppContext.tsx](src/context/AppContext.tsx), [src/context/AuthContext.tsx](src/context/AuthContext.tsx), dan [src/context/PreferencesContext.tsx](src/context/PreferencesContext.tsx) dimemoisasi dengan `useMemo` dan `useCallback`.
+  * **Component Separation, `React.memo`, & Singleton Formatters:** Ekstraksi [src/utils/formatters.ts](src/utils/formatters.ts) (singleton `Intl.NumberFormat`/`DateTimeFormat`), lookup lahan `O(1)` berbasis `Map`, serta pemisahan kartu ter-memoisasi ([LahanPlotCard.tsx](src/components/LahanPlotCard.tsx), [JadwalTaskCard.tsx](src/components/JadwalTaskCard.tsx), [JurnalEntryCard.tsx](src/components/JurnalEntryCard.tsx), [HarvestCard.tsx](src/components/HarvestCard.tsx), [ApiDiagnosticModal.tsx](src/components/ApiDiagnosticModal.tsx), [SensorDisplayCard.tsx](src/components/SensorDisplayCard.tsx)).
+* **Task 03 — Memory Management & Resource Cleanup:**
+  * **Cleanup Timer:** Timer `simulateShake` di [src/hooks/useAccelerometer.ts](src/hooks/useAccelerometer.ts) dan timer simulasi di [src/context/AppContext.tsx](src/context/AppContext.tsx) disimpan pada `useRef` dan dihentikan via `clearTimeout` pada pemanggilan ulang maupun unmount.
+  * **Perbaikan Listener Leak `AbortSignal`:** `fetchWithTimeout()` di [src/services/api.ts](src/services/api.ts) memasang listener dengan `{ once: true }` dan selalu memanggil `removeEventListener('abort', ...)` di blok `finally`.
+  * **Pembatalan Network Request (`AbortController`):** `refetchAll`, `loadInitialData`, `loadMoreJurnal` ([src/context/AppContext.tsx](src/context/AppContext.tsx)) serta `handleRefresh` & `loadMore` ([src/hooks/useHarvests.ts](src/hooks/useHarvests.ts)) menggunakan `AbortController` yang otomatis dibatalkan saat re-trigger atau unmount.
+  * **Pencegahan Reference Leak & RAM Peta:** Ukuran `handledResponseIdsRef` (`Set`) di [src/app/_layout.tsx](src/app/_layout.tsx) dibatasi maks 50 entri; GPS *Smart Check-in* di [src/app/(tabs)/jurnal.tsx](src/app/(tabs)/jurnal.tsx) diproteksi `hasCheckedInRef` agar tidak terpanggil berulang; [src/components/LahanMapView.tsx](src/components/LahanMapView.tsx) dibungkus `React.memo`, memoisasi `initialRegion`, dan mengaktifkan `liteMode` di Android.
+* **Data, List, & Asset Optimization:**
+  * Migrasi daftar `ScrollView` + `.map()` ke **`FlatList` teroptimasi** (`initialNumToRender`, `maxToRenderPerBatch`, `windowSize`, `removeClippedSubviews`) di [src/app/(tabs)/lahan.tsx](src/app/(tabs)/lahan.tsx), [src/app/(tabs)/jadwal.tsx](src/app/(tabs)/jadwal.tsx), dan [src/app/(tabs)/jurnal.tsx](src/app/(tabs)/jurnal.tsx) (dengan auto-pagination `onEndReached`), plus tuning `FlatList` & perbaikan duplikasi POST pada [src/app/(tabs)/panen.tsx](src/app/(tabs)/panen.tsx).
+  * Pembersihan aset gambar template Expo tidak terpakai di `assets/images/` menghemat **~446 KB** dari bundle aset.
 
 ---
 

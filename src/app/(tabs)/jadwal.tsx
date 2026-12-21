@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
+  FlatList,
   TouchableOpacity,
   RefreshControl,
   ActivityIndicator,
@@ -12,19 +13,46 @@ import {
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ThemeColors, Radius, Spacing } from '../../constants/theme';
-import { useAppContext } from '../../context/AppContext';
+import { ThemeColors, Radius, Spacing, Shadows } from '../../constants/theme';
+import { Jadwal, useAppContext } from '../../context/AppContext';
 import { scheduleJadwalNotification } from '../../services/notifications';
+import { recordRender } from '../../utils/perfRegistry';
 import { AppCard } from '../../components/AppCard';
 import { FormModal } from '../../components/FormModal';
 import { FormInput } from '../../components/FormInput';
+import { JadwalTaskCard } from '../../components/JadwalTaskCard';
 import { PrimaryButton } from '../../components/PrimaryButton';
 import { EmptyState } from '../../components/EmptyState';
 import { ErrorState } from '../../components/ErrorState';
 
 type FilterType = 'Semua' | 'Hari Ini' | 'Tertunda' | 'Selesai';
 
+const DAY_NAMES_ID = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+
+function buildCurrentWeekDays(): { day: string; date: string; iso: string }[] {
+  const now = new Date();
+  const dayOfWeek = now.getDay(); // 0 = Min, 1 = Sen, ...
+  const mondayOffset = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+  const monday = new Date(now);
+  monday.setDate(now.getDate() + mondayOffset);
+
+  return Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(monday);
+    d.setDate(monday.getDate() + i);
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const dayNum = String(d.getDate()).padStart(2, '0');
+    return {
+      day: DAY_NAMES_ID[d.getDay()],
+      date: String(d.getDate()),
+      iso: `${year}-${month}-${dayNum}`,
+    };
+  });
+}
+
 export default function JadwalScreen() {
+  recordRender('JadwalScreen');
+
   const insets = useSafeAreaInsets();
   const {
     jadwalList,
@@ -39,9 +67,12 @@ export default function JadwalScreen() {
     refetchAll,
   } = useAppContext();
 
+  const weekDays = useMemo(() => buildCurrentWeekDays(), []);
+  const todayStr = useMemo(() => new Date().toISOString().split('T')[0], []);
+
   const [filter, setFilter] = useState<FilterType>('Semua');
   const [selectedParcelId, setSelectedParcelId] = useState<string>('all');
-  const [selectedDay, setSelectedDay] = useState<string>('12');
+  const [selectedDateIso, setSelectedDateIso] = useState<string>(todayStr);
   const [isAdding, setIsAdding] = useState(false);
 
   const [waktu, setWaktu] = useState('');
@@ -51,18 +82,32 @@ export default function JadwalScreen() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
-  const onRefresh = async () => {
+  const onRefresh = useCallback(async () => {
     setRefreshing(true);
     await refetchAll();
     setRefreshing(false);
-  };
+  }, [refetchAll]);
 
-  const todayStr = new Date().toISOString().split('T')[0];
+  const eventDatesSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const j of jadwalList) {
+      set.add(j.tanggal);
+    }
+    return set;
+  }, [jadwalList]);
+
+  const lahanNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const l of lahanList) {
+      map.set(l.id, l.nama);
+    }
+    return map;
+  }, [lahanList]);
 
   const handleAdd = async () => {
     setFormError(null);
     if (!waktu.trim() || !kegiatan.trim() || !selectedLahanId) {
-      setFormError('Harap pilih lahan, isi waktu, dan nama kegiatan perawatan.');
+      setFormError('Harap pilih lahan, isi waktu, dan nama kegiatan.');
       return;
     }
 
@@ -72,15 +117,14 @@ export default function JadwalScreen() {
 
       await addJadwal({
         idLahan: selectedLahanId,
-        tanggal: todayStr,
+        tanggal: selectedDateIso || todayStr,
         waktu: waktu.trim(),
         kegiatan: kegiatan.trim(),
       });
 
-      // Jadwalkan notifikasi lokal pengingat otomatis pukul 06:00 WIB
       await scheduleJadwalNotification(
         kegiatan.trim(),
-        todayStr,
+        selectedDateIso || todayStr,
         waktu.trim(),
         targetLahan?.nama
       );
@@ -90,40 +134,259 @@ export default function JadwalScreen() {
       setSelectedLahanId('');
       setIsAdding(false);
     } catch (err: any) {
-      setFormError(err.message || 'Gagal menyimpan jadwal ke server.');
+      setFormError(err.message || 'Gagal menyimpan jadwal.');
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const filteredJadwal = jadwalList.filter((j) => {
-    if (selectedParcelId !== 'all' && j.idLahan !== selectedParcelId) {
-      return false;
-    }
-    if (filter === 'Hari Ini') return j.tanggal === todayStr;
-    if (filter === 'Tertunda') return !j.selesai;
-    if (filter === 'Selesai') return j.selesai;
-    return true;
-  });
+  const { filteredJadwal, totalHariIni, totalTertunda, totalSelesai } =
+    useMemo(() => {
+      let hariIni = 0;
+      let tertunda = 0;
+      let selesai = 0;
+      const filtered: Jadwal[] = [];
 
-  const totalHariIni = jadwalList.filter((j) => j.tanggal === todayStr).length;
-  const totalTertunda = jadwalList.filter((j) => !j.selesai).length;
-  const totalSelesai = jadwalList.filter((j) => j.selesai).length;
+      for (const j of jadwalList) {
+        if (j.tanggal === todayStr) hariIni += 1;
+        if (j.selesai) selesai += 1;
+        else tertunda += 1;
 
-  const weekDays = [
-    { day: 'Sen', date: '12', hasEvent: true },
-    { day: 'Sel', date: '13', hasEvent: true },
-    { day: 'Rab', date: '14', hasEvent: false },
-    { day: 'Kam', date: '15', hasEvent: true },
-    { day: 'Jum', date: '16', hasEvent: true },
-    { day: 'Sab', date: '17', hasEvent: false },
-    { day: 'Min', date: '18', hasEvent: false },
-  ];
+        if (selectedParcelId !== 'all' && j.idLahan !== selectedParcelId)
+          continue;
+        if (filter === 'Hari Ini' && j.tanggal !== todayStr) continue;
+        if (filter === 'Tertunda' && j.selesai) continue;
+        if (filter === 'Selesai' && !j.selesai) continue;
+        filtered.push(j);
+      }
+
+      return {
+        filteredJadwal: filtered,
+        totalHariIni: hariIni,
+        totalTertunda: tertunda,
+        totalSelesai: selesai,
+      };
+    }, [jadwalList, todayStr, selectedParcelId, filter]);
+
+  const handleToggleJadwal = useCallback(
+    (id: string) => {
+      void toggleJadwalSelesai(id);
+    },
+    [toggleJadwalSelesai]
+  );
+
+  const keyExtractor = useCallback((item: Jadwal) => item.id, []);
+
+  const renderJadwalItem = useCallback(
+    ({ item }: { item: Jadwal }) => (
+      <JadwalTaskCard
+        jadwal={item}
+        lahanName={lahanNameMap.get(item.idLahan) || 'Petak Lahan'}
+        isToday={item.tanggal === todayStr}
+        onToggle={handleToggleJadwal}
+      />
+    ),
+    [lahanNameMap, todayStr, handleToggleJadwal]
+  );
+
+  const listHeader = useMemo(
+    () => (
+      <>
+        {error && jadwalList.length > 0 && (
+          <View style={{ marginBottom: 14 }}>
+            <ErrorState
+              compact
+              type={
+                apiStatus === 'offline'
+                  ? 'offline'
+                  : apiStatus === 'timeout'
+                    ? 'timeout'
+                    : 'error'
+              }
+              statusCode={statusCode}
+              message={error}
+              onRetry={onRefresh}
+              isRetrying={refreshing}
+            />
+          </View>
+        )}
+
+        {/* 1. Horizontal 7-Day Strip (Dinamis sesuai minggu berjalan) */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.dateStrip}
+        >
+          {weekDays.map((item) => {
+            const isActive = selectedDateIso === item.iso;
+            const hasEvent = eventDatesSet.has(item.iso);
+            return (
+              <TouchableOpacity
+                key={item.iso}
+                style={[styles.dateChip, isActive && styles.dateChipActive]}
+                onPress={() => setSelectedDateIso(item.iso)}
+                activeOpacity={0.85}
+              >
+                <Text
+                  style={[
+                    styles.dateChipDay,
+                    isActive && styles.dateChipDayActive,
+                  ]}
+                >
+                  {item.day}
+                </Text>
+                <Text
+                  style={[
+                    styles.dateChipDate,
+                    isActive && styles.dateChipDateActive,
+                  ]}
+                >
+                  {item.date}
+                </Text>
+                <View
+                  style={[
+                    styles.dateEventDot,
+                    isActive
+                      ? { backgroundColor: '#FFFFFF' }
+                      : hasEvent
+                        ? { backgroundColor: ThemeColors.primary }
+                        : { backgroundColor: 'transparent' },
+                  ]}
+                />
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+
+        {/* 2. Slim Weather Note */}
+        <View style={styles.weatherStrip}>
+          <MaterialCommunityIcons
+            name="weather-partly-cloudy"
+            size={18}
+            color={ThemeColors.primary}
+          />
+          <Text style={styles.weatherStripText}>
+            28°C Cerah berawan • Waktu semprot optimal sebelum 09:30 WIB
+          </Text>
+        </View>
+
+        {/* 3. Status Filter Chips */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.filterChipsRow}
+        >
+          {(
+            [
+              { key: 'Semua', label: `Semua (${jadwalList.length})` },
+              { key: 'Hari Ini', label: `Hari Ini (${totalHariIni})` },
+              { key: 'Tertunda', label: `Tertunda (${totalTertunda})` },
+              { key: 'Selesai', label: `Selesai (${totalSelesai})` },
+            ] as { key: FilterType; label: string }[]
+          ).map((tab) => {
+            const isActive = filter === tab.key;
+            return (
+              <TouchableOpacity
+                key={tab.key}
+                style={[
+                  styles.categoryChip,
+                  isActive && styles.categoryChipActive,
+                ]}
+                onPress={() => setFilter(tab.key)}
+                activeOpacity={0.8}
+              >
+                <Text
+                  style={[
+                    styles.categoryChipText,
+                    isActive && styles.categoryChipTextActive,
+                  ]}
+                >
+                  {tab.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+
+        {/* 4. Parcel Filter Chips */}
+        {lahanList.length > 0 && (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.parcelChipsRow}
+          >
+            <TouchableOpacity
+              style={[
+                styles.parcelChip,
+                selectedParcelId === 'all' && styles.parcelChipActive,
+              ]}
+              onPress={() => setSelectedParcelId('all')}
+              activeOpacity={0.8}
+            >
+              <Text
+                style={[
+                  styles.parcelChipText,
+                  selectedParcelId === 'all' && styles.parcelChipTextActive,
+                ]}
+              >
+                Semua Lahan
+              </Text>
+            </TouchableOpacity>
+            {lahanList.map((lahan) => {
+              const active = selectedParcelId === lahan.id;
+              return (
+                <TouchableOpacity
+                  key={lahan.id}
+                  style={[styles.parcelChip, active && styles.parcelChipActive]}
+                  onPress={() => setSelectedParcelId(lahan.id)}
+                  activeOpacity={0.8}
+                >
+                  <Text
+                    style={[
+                      styles.parcelChipText,
+                      active && styles.parcelChipTextActive,
+                    ]}
+                  >
+                    {lahan.nama}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        )}
+
+        <View style={styles.agendaHeadingRow}>
+          <Text style={styles.agendaHeadingTitle}>Agenda Perawatan</Text>
+          <Text style={styles.agendaHeadingCount}>
+            {filteredJadwal.length} tugas
+          </Text>
+        </View>
+      </>
+    ),
+    [
+      error,
+      jadwalList.length,
+      apiStatus,
+      statusCode,
+      onRefresh,
+      refreshing,
+      weekDays,
+      selectedDateIso,
+      eventDatesSet,
+      totalHariIni,
+      totalTertunda,
+      totalSelesai,
+      filter,
+      selectedParcelId,
+      lahanList,
+      filteredJadwal.length,
+    ]
+  );
 
   if (isLoading && !refreshing) {
     return (
       <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color={ThemeColors.primaryContainer} />
+        <ActivityIndicator size="large" color={ThemeColors.primary} />
         <Text style={styles.loadingText}>Memuat jadwal perawatan...</Text>
       </View>
     );
@@ -138,8 +401,8 @@ export default function JadwalScreen() {
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
-            colors={[ThemeColors.primaryContainer]}
-            tintColor={ThemeColors.primaryContainer}
+            colors={[ThemeColors.primary]}
+            tintColor={ThemeColors.primary}
           />
         }
       >
@@ -165,418 +428,48 @@ export default function JadwalScreen() {
       style={styles.keyboardContainer}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <ScrollView
+      <FlatList
+        data={filteredJadwal}
+        keyExtractor={keyExtractor}
+        renderItem={renderJadwalItem}
+        ListHeaderComponent={listHeader}
+        ListEmptyComponent={
+          <AppCard style={styles.emptyCard}>
+            <EmptyState
+              iconName="calendar-check-outline"
+              title="Tidak ada jadwal pada filter ini"
+              description="Tambahkan jadwal baru atau pilih kategori filter lainnya."
+            />
+          </AppCard>
+        }
         style={styles.container}
         contentContainerStyle={[
           styles.scrollContent,
           {
-            paddingBottom: Math.max(insets.bottom, 16) + 28,
+            paddingBottom: Math.max(insets.bottom, 16) + 112,
           },
         ]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
+        initialNumToRender={8}
+        maxToRenderPerBatch={6}
+        windowSize={5}
+        removeClippedSubviews={Platform.OS === 'android'}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
-            colors={[ThemeColors.primaryContainer]}
-            tintColor={ThemeColors.primaryContainer}
+            colors={[ThemeColors.primary]}
+            tintColor={ThemeColors.primary}
           />
         }
-      >
-      {/* Network Error Alert Banner saat data terakhir di memori dipertahankan */}
-      {error && jadwalList.length > 0 && (
-        <View style={{ marginBottom: 14 }}>
-          <ErrorState
-            compact
-            type={
-              apiStatus === 'offline'
-                ? 'offline'
-                : apiStatus === 'timeout'
-                  ? 'timeout'
-                  : 'error'
-            }
-            statusCode={statusCode}
-            message={error}
-            onRetry={onRefresh}
-            isRetrying={refreshing}
-          />
-        </View>
-      )}
-      {/* 1. Greeting & Quick Stats Header (Modern Agritech Precision) */}
-      <View style={styles.headerRow}>
-        <View>
-          <Text style={styles.monthTagText}>MUSIM TANAM 2026</Text>
-          <Text style={styles.pageTitle}>Jadwal Perawatan</Text>
-        </View>
-        <View style={styles.weekPill}>
-          <MaterialCommunityIcons
-            name="calendar-clock"
-            size={16}
-            color="#006C49"
-          />
-          <Text style={styles.weekPillText}>Pekan Aktif</Text>
-        </View>
-      </View>
+      />
 
-      {/* 2. Horizontal Weekly Calendar Selector */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.dateStrip}
-      >
-        {weekDays.map((item) => {
-          const isActive = selectedDay === item.date;
-          return (
-            <TouchableOpacity
-              key={item.day}
-              style={[styles.dateChip, isActive && styles.dateChipActive]}
-              onPress={() => setSelectedDay(item.date)}
-              activeOpacity={0.85}
-            >
-              <Text
-                style={[
-                  styles.dateChipDay,
-                  isActive && styles.dateChipDayActive,
-                ]}
-              >
-                {item.day}
-              </Text>
-              <Text
-                style={[
-                  styles.dateChipDate,
-                  isActive && styles.dateChipDateActive,
-                ]}
-              >
-                {item.date}
-              </Text>
-              <View
-                style={[
-                  styles.dateEventDot,
-                  isActive
-                    ? { backgroundColor: '#6CF8BB' }
-                    : item.hasEvent
-                      ? { backgroundColor: '#DAE2FD' }
-                      : { backgroundColor: 'transparent' },
-                ]}
-              />
-            </TouchableOpacity>
-          );
-        })}
-      </ScrollView>
-
-      {/* 3. Field Weather Micro-Widget (Agronomic Advisory) */}
-      <View style={styles.weatherMicroWidget}>
-        <View style={styles.weatherMicroLeft}>
-          <View style={styles.weatherMicroIconBox}>
-            <MaterialCommunityIcons
-              name="weather-partly-cloudy"
-              size={24}
-              color="#006C49"
-            />
-          </View>
-          <View>
-            <View style={styles.weatherTempRow}>
-              <Text style={styles.weatherTempTitle}>28°C</Text>
-              <View style={styles.weatherInlineDot} />
-              <Text style={styles.weatherConditionText}>Cerah Berawan</Text>
-            </View>
-            <View style={styles.weatherSprayRow}>
-              <MaterialCommunityIcons
-                name="leaf"
-                size={13}
-                color="#00714D"
-              />
-              <Text style={styles.weatherSprayText}>
-                Semprot optimal: {'<'} 09:30 WIB
-              </Text>
-            </View>
-          </View>
-        </View>
-        <View style={styles.weatherInfoCircle}>
-          <MaterialCommunityIcons
-            name="information-outline"
-            size={16}
-            color="#00442F"
-          />
-        </View>
-      </View>
-
-      {/* 4. Task Category Filter Chips */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.filterChipsRow}
-      >
-        {(
-          [
-            { key: 'Semua', label: `Semua (${jadwalList.length})` },
-            { key: 'Hari Ini', label: `Hari Ini (${totalHariIni})` },
-            { key: 'Tertunda', label: `Tertunda (${totalTertunda})` },
-            { key: 'Selesai', label: `Selesai (${totalSelesai})` },
-          ] as { key: FilterType; label: string }[]
-        ).map((tab) => {
-          const isActive = filter === tab.key;
-          return (
-            <TouchableOpacity
-              key={tab.key}
-              style={[
-                styles.categoryChip,
-                isActive && styles.categoryChipActive,
-              ]}
-              onPress={() => setFilter(tab.key)}
-              activeOpacity={0.8}
-            >
-              <Text
-                style={[
-                  styles.categoryChipText,
-                  isActive && styles.categoryChipTextActive,
-                ]}
-              >
-                {tab.label}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
-      </ScrollView>
-
-      {/* Parcel Filter Chips */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.parcelChipsRow}
-      >
-        <TouchableOpacity
-          style={[
-            styles.parcelChip,
-            selectedParcelId === 'all' && styles.parcelChipActive,
-          ]}
-          onPress={() => setSelectedParcelId('all')}
-          activeOpacity={0.8}
-        >
-          <Text
-            style={[
-              styles.parcelChipText,
-              selectedParcelId === 'all' && styles.parcelChipTextActive,
-            ]}
-          >
-            Semua Petak
-          </Text>
-        </TouchableOpacity>
-        {lahanList.map((lahan) => {
-          const active = selectedParcelId === lahan.id;
-          return (
-            <TouchableOpacity
-              key={lahan.id}
-              style={[styles.parcelChip, active && styles.parcelChipActive]}
-              onPress={() => setSelectedParcelId(lahan.id)}
-              activeOpacity={0.8}
-            >
-              <Text
-                style={[
-                  styles.parcelChipText,
-                  active && styles.parcelChipTextActive,
-                ]}
-              >
-                {lahan.nama}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
-      </ScrollView>
-
-      {/* 5. Section Heading: Agenda Perawatan */}
-      <View style={styles.agendaHeadingRow}>
-        <Text style={styles.agendaHeadingTitle}>Agenda Perawatan</Text>
-        <Text style={styles.agendaHeadingDate}>
-          {selectedDay} Okt • Hari Ini
-        </Text>
-      </View>
-
-      {/* 6. Task Cards List */}
-      {filteredJadwal.length === 0 ? (
-        <AppCard style={styles.emptyCard}>
-          <EmptyState
-            iconName="calendar-check-outline"
-            title="Tidak Ada Jadwal pada Filter Ini"
-            description="Tambahkan jadwal perawatan baru atau ubah filter kategori."
-          />
-        </AppCard>
-      ) : (
-        <View style={styles.tasksStack}>
-          {filteredJadwal.map((jadwal) => {
-            const lahan = lahanList.find((l) => l.id === jadwal.idLahan);
-            return (
-              <View
-                key={jadwal.id}
-                style={[
-                  styles.taskCard,
-                  !jadwal.selesai && styles.taskCardPriority,
-                ]}
-              >
-                {!jadwal.selesai && <View style={styles.priorityLeftStrip} />}
-
-                {/* Top Metadata & Status */}
-                <View style={styles.taskTopMetaRow}>
-                  <View style={styles.taskMetaLeft}>
-                    <View
-                      style={[
-                        styles.timeBadge,
-                        !jadwal.selesai && styles.timeBadgeUrgent,
-                      ]}
-                    >
-                      {!jadwal.selesai && (
-                        <MaterialCommunityIcons
-                          name="alarm"
-                          size={12}
-                          color="#93000A"
-                        />
-                      )}
-                      <Text
-                        style={[
-                          styles.timeBadgeText,
-                          !jadwal.selesai && styles.timeBadgeTextUrgent,
-                        ]}
-                      >
-                        {jadwal.waktu} WIB
-                      </Text>
-                    </View>
-
-                    <View style={styles.locationInline}>
-                      <MaterialCommunityIcons
-                        name="map-marker-outline"
-                        size={14}
-                        color={ThemeColors.textSecondary}
-                      />
-                      <Text style={styles.locationInlineText} numberOfLines={1}>
-                        {lahan?.nama || 'Blok Sawah Barat'}
-                      </Text>
-                    </View>
-                  </View>
-
-                  {jadwal.selesai ? (
-                    <View style={styles.statusPillDone}>
-                      <MaterialCommunityIcons
-                        name="check-decagram"
-                        size={13}
-                        color="#00714D"
-                      />
-                      <Text style={styles.statusPillDoneText}>Selesai</Text>
-                    </View>
-                  ) : (
-                    <View style={styles.statusPillPriority}>
-                      <Text style={styles.statusPillPriorityText}>
-                        PRIORITAS
-                      </Text>
-                    </View>
-                  )}
-                </View>
-
-                {/* Task Body */}
-                <View style={styles.taskBodyRow}>
-                  <TouchableOpacity
-                    style={[
-                      styles.checkboxSquare,
-                      jadwal.selesai && styles.checkboxSquareChecked,
-                    ]}
-                    onPress={() => toggleJadwalSelesai(jadwal.id)}
-                    activeOpacity={0.8}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Centang tugas ${jadwal.kegiatan}`}
-                  >
-                    {jadwal.selesai && (
-                      <MaterialCommunityIcons
-                        name="check"
-                        size={16}
-                        color="#FFFFFF"
-                      />
-                    )}
-                  </TouchableOpacity>
-
-                  <View style={styles.taskBodyTextCol}>
-                    <Text
-                      style={[
-                        styles.taskCardTitle,
-                        jadwal.selesai && styles.taskCardTitleDone,
-                      ]}
-                    >
-                      {jadwal.kegiatan}
-                    </Text>
-                    <Text style={styles.taskCardDesc}>
-                      {jadwal.selesai
-                        ? `Telah diselesaikan pada petak ${lahan?.nama || 'Lahan Utama'}.`
-                        : `Pastikan dosis dan prosedur perawatan sesuai standar agronomi pada ${lahan?.nama || 'Lahan Utama'}.`}
-                    </Text>
-                  </View>
-                </View>
-
-                {/* Inline Visual Footer */}
-                <View style={styles.taskFooterStrip}>
-                  <View style={styles.taskFooterLeft}>
-                    <MaterialCommunityIcons
-                      name={
-                        jadwal.selesai
-                          ? 'account-check-outline'
-                          : 'alert-outline'
-                      }
-                      size={15}
-                      color={jadwal.selesai ? '#006C49' : '#BA1A1A'}
-                    />
-                    <Text style={styles.taskFooterLeftText}>
-                      {jadwal.selesai
-                        ? 'Pelaksana: Tim Lapangan'
-                        : 'Batas pengerjaan sore hari'}
-                    </Text>
-                  </View>
-
-                  {jadwal.selesai ? (
-                    <Text style={styles.taskFooterRightDone}>
-                      Tuntas {jadwal.waktu} WIB
-                    </Text>
-                  ) : (
-                    <TouchableOpacity
-                      style={styles.startNowPillBtn}
-                      onPress={() => toggleJadwalSelesai(jadwal.id)}
-                      activeOpacity={0.8}
-                    >
-                      <MaterialCommunityIcons
-                        name="play"
-                        size={13}
-                        color="#00442F"
-                      />
-                      <Text style={styles.startNowPillText}>
-                        Tandai Selesai
-                      </Text>
-                    </TouchableOpacity>
-                  )}
-                </View>
-              </View>
-            );
-          })}
-        </View>
-      )}
-
-      {/* 7. Agritech Field Note Banner */}
-      <View style={styles.fieldTipBanner}>
-        <MaterialCommunityIcons
-          name="lightbulb-on-outline"
-          size={22}
-          color="#006C49"
-        />
-        <Text style={styles.fieldTipText}>
-          Penyemprotan pagi hari meningkatkan penyerapan stomata tanaman padi
-          hingga 40% lebih efektif.
-        </Text>
-      </View>
-
-      <View style={{ height: 40 }} />
-      </ScrollView>
-
-      {/* Floating Action Button (FAB) */}
+      {/* FAB 52x52 di atas Floating Pill Tab Bar (bottom: 96, right: 16) */}
       <TouchableOpacity
         style={[
           styles.fabButton,
-          { bottom: Math.max(insets.bottom, 16) + 16 },
+          { bottom: Math.max(insets.bottom + 82, 96) },
         ]}
         onPress={() => {
           setIsAdding(true);
@@ -586,24 +479,23 @@ export default function JadwalScreen() {
         accessibilityRole="button"
         accessibilityLabel="Tambah jadwal tugas baru"
       >
-        <MaterialCommunityIcons name="plus" size={28} color="#FFFFFF" />
+        <MaterialCommunityIcons name="plus" size={26} color="#FFFFFF" />
       </TouchableOpacity>
 
-      {/* Form Modal (Progressive Disclosure Bottom Sheet) */}
+      {/* Form Modal */}
       <FormModal
         visible={isAdding}
         onClose={() => {
           setIsAdding(false);
           setFormError(null);
         }}
-        title="Buat Jadwal Tugas Baru"
-        subtitle="Agenda perawatan tanaman lapangan"
-        iconName="calendar-plus"
+        title="Tambah Jadwal Perawatan"
+        subtitle="Catat waktu dan kegiatan perawatan tanaman"
       >
         {formError && (
           <View style={styles.errorBox}>
             <MaterialCommunityIcons
-              name="alert-circle"
+              name="alert-circle-outline"
               size={16}
               color={ThemeColors.loss}
             />
@@ -611,7 +503,7 @@ export default function JadwalScreen() {
           </View>
         )}
 
-        <Text style={styles.fieldLabel}>Pilih Petak Lahan</Text>
+        <Text style={styles.fieldLabel}>Pilih lahan</Text>
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -642,35 +534,21 @@ export default function JadwalScreen() {
         </ScrollView>
 
         <FormInput
-          label="Waktu Pelaksanaan (WIB)"
-          placeholder="cth: 07:00 atau 16:00"
+          label="Waktu pelaksanaan (WIB)"
+          placeholder="Contoh: 07:00 atau 16:00"
           value={waktu}
           onChangeText={setWaktu}
-          leftIcon={
-            <MaterialCommunityIcons
-              name="clock-outline"
-              size={18}
-              color={ThemeColors.textMuted}
-            />
-          }
         />
 
         <FormInput
-          label="Nama Kegiatan Perawatan"
-          placeholder="cth: Pemberian Pupuk Urea & NPK"
+          label="Nama kegiatan"
+          placeholder="Contoh: Pemberian Pupuk Urea & NPK"
           value={kegiatan}
           onChangeText={setKegiatan}
-          leftIcon={
-            <MaterialCommunityIcons
-              name="clipboard-text-outline"
-              size={18}
-              color={ThemeColors.textMuted}
-            />
-          }
         />
 
         <PrimaryButton
-          title="Simpan Jadwal Perawatan"
+          title="Simpan Jadwal"
           onPress={handleAdd}
           loading={isSubmitting}
           disabled={isSubmitting}
@@ -693,10 +571,10 @@ const styles = StyleSheet.create({
     padding: Spacing.xl,
   },
   loadingText: {
-    marginTop: Spacing.md,
-    fontSize: 14,
+    marginTop: 12,
+    fontSize: 13.5,
     color: ThemeColors.textSecondary,
-    fontWeight: '600',
+    fontWeight: '500',
   },
   container: {
     flex: 1,
@@ -704,70 +582,37 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingHorizontal: Spacing.margin,
-    paddingTop: Spacing.md,
+    paddingTop: 18,
     paddingBottom: 28,
-  },
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 12,
-  },
-  monthTagText: {
-    fontSize: 10.5,
-    fontWeight: '700',
-    color: '#006C49',
-    letterSpacing: 0.6,
-  },
-  pageTitle: {
-    fontSize: 22,
-    fontWeight: '700',
-    color: ThemeColors.text,
-    marginTop: 2,
-  },
-  weekPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: ThemeColors.surfaceHigh,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: Radius.full,
-    gap: 5,
-  },
-  weekPillText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: ThemeColors.primaryDark,
   },
   dateStrip: {
     gap: 8,
-    paddingVertical: 4,
-    marginBottom: 14,
+    paddingBottom: 14,
   },
   dateChip: {
-    width: 50,
+    width: 48,
     paddingVertical: 10,
-    borderRadius: 16,
+    borderRadius: 14,
     backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: ThemeColors.border,
   },
   dateChipActive: {
-    backgroundColor: '#135D43',
-    borderColor: '#135D43',
+    backgroundColor: ThemeColors.primary,
+    borderColor: ThemeColors.primary,
   },
   dateChipDay: {
     fontSize: 11,
-    fontWeight: '600',
+    fontWeight: '500',
     color: ThemeColors.textSecondary,
   },
   dateChipDayActive: {
-    color: 'rgba(255, 255, 255, 0.90)',
+    color: 'rgba(255, 255, 255, 0.85)',
   },
   dateChipDate: {
-    fontSize: 16,
+    fontSize: 15.5,
     fontWeight: '700',
     color: ThemeColors.text,
     marginVertical: 2,
@@ -776,167 +621,77 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
   dateEventDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    marginTop: 2,
-  },
-  weatherMicroWidget: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 14,
-  },
-  weatherMicroLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    flex: 1,
-  },
-  weatherMicroIconBox: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  weatherTempRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  weatherTempTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: ThemeColors.text,
-  },
-  weatherInlineDot: {
     width: 4,
     height: 4,
     borderRadius: 2,
-    backgroundColor: ThemeColors.textMuted,
-  },
-  weatherConditionText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: ThemeColors.textSecondary,
-  },
-  weatherSprayRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
     marginTop: 2,
   },
-  weatherSprayText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#00714D',
-  },
-  weatherInfoCircle: {
-    width: 28,
-    height: 28,
-    borderRadius: Radius.full,
-    backgroundColor: 'rgba(108, 248, 187, 0.35)',
+  weatherStrip: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: ThemeColors.surfaceSage,
+    borderRadius: Radius.lg,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    marginBottom: 14,
+  },
+  weatherStripText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontWeight: '500',
+    color: ThemeColors.primaryDark,
   },
   filterChipsRow: {
     gap: 8,
-    paddingBottom: 8,
+    paddingBottom: 10,
   },
   categoryChip: {
+    height: 36,
     paddingHorizontal: 14,
-    paddingVertical: 7,
     borderRadius: Radius.full,
-    backgroundColor: ThemeColors.surfaceContainer,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: ThemeColors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   categoryChipActive: {
-    backgroundColor: '#135D43',
+    backgroundColor: ThemeColors.primary,
+    borderColor: ThemeColors.primary,
   },
   categoryChipText: {
-    fontSize: 12,
-    fontWeight: '600',
+    fontSize: 13,
+    fontWeight: '500',
     color: ThemeColors.textSecondary,
   },
   categoryChipTextActive: {
     color: '#FFFFFF',
-    fontWeight: '700',
+    fontWeight: '600',
   },
   parcelChipsRow: {
     gap: 8,
     paddingBottom: 14,
   },
   parcelChip: {
+    height: 32,
     paddingHorizontal: 12,
-    paddingVertical: 5,
     borderRadius: Radius.full,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: ThemeColors.border,
+    backgroundColor: ThemeColors.surfaceLow,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   parcelChipActive: {
-    backgroundColor: '#ABF1CF',
-    borderColor: '#6EE7B7',
+    backgroundColor: ThemeColors.surfaceSageLight,
   },
   parcelChipText: {
-    fontSize: 11.5,
-    fontWeight: '600',
+    fontSize: 12,
+    fontWeight: '500',
     color: ThemeColors.textSecondary,
   },
   parcelChipTextActive: {
-    color: '#005139',
-    fontWeight: '700',
-  },
-  errorBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FEF2F2',
-    padding: 10,
-    borderRadius: 10,
-    marginBottom: 12,
-    gap: 6,
-  },
-  errorBoxText: {
-    fontSize: 12,
-    color: ThemeColors.loss,
+    color: ThemeColors.primary,
     fontWeight: '600',
-    flex: 1,
-  },
-  fieldLabel: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: ThemeColors.text,
-    marginBottom: 6,
-  },
-  lahanSelectRow: {
-    gap: 8,
-    marginBottom: 14,
-  },
-  lahanSelectChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: Radius.full,
-    backgroundColor: ThemeColors.surfaceLow,
-  },
-  lahanSelectChipActive: {
-    backgroundColor: '#135D43',
-  },
-  lahanSelectText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: ThemeColors.textSecondary,
-  },
-  lahanSelectTextActive: {
-    color: '#FFFFFF',
-    fontWeight: '700',
   },
   agendaHeadingRow: {
     flexDirection: 'row',
@@ -949,216 +704,71 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: ThemeColors.text,
   },
-  agendaHeadingDate: {
-    fontSize: 11.5,
-    fontWeight: '600',
+  agendaHeadingCount: {
+    fontSize: 12.5,
     color: ThemeColors.textSecondary,
-  },
-  emptyCard: {
-    padding: Spacing.xl,
-    alignItems: 'center',
-    marginBottom: 14,
-  },
-  tasksStack: {
-    gap: 12,
-    marginBottom: 16,
-  },
-  taskCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    padding: 15,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    position: 'relative',
-    overflow: 'hidden',
-  },
-  taskCardPriority: {
-    borderColor: 'rgba(0, 108, 73, 0.25)',
-  },
-  priorityLeftStrip: {
-    position: 'absolute',
-    left: 0,
-    top: 0,
-    bottom: 0,
-    width: 5,
-    backgroundColor: ThemeColors.loss,
-  },
-  taskTopMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 10,
-  },
-  taskMetaLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    flex: 1,
-  },
-  timeBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: ThemeColors.surfaceHigh,
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: Radius.full,
-    gap: 4,
-  },
-  timeBadgeUrgent: {
-    backgroundColor: ThemeColors.errorContainer,
-  },
-  timeBadgeText: {
-    fontSize: 10.5,
-    fontWeight: '700',
-    color: ThemeColors.text,
-  },
-  timeBadgeTextUrgent: {
-    color: ThemeColors.onErrorContainer,
-  },
-  locationInline: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    flex: 1,
-  },
-  locationInlineText: {
-    fontSize: 11,
-    color: ThemeColors.textSecondary,
-  },
-  statusPillDone: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(108, 248, 187, 0.30)',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: Radius.full,
-    gap: 4,
-  },
-  statusPillDoneText: {
-    fontSize: 10.5,
-    fontWeight: '700',
-    color: '#00714D',
-  },
-  statusPillPriority: {
-    backgroundColor: 'rgba(255, 218, 214, 0.55)',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: Radius.full,
-  },
-  statusPillPriorityText: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: ThemeColors.loss,
-    letterSpacing: 0.4,
-  },
-  taskBodyRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 12,
-    marginBottom: 12,
-  },
-  checkboxSquare: {
-    width: 24,
-    height: 24,
-    borderRadius: 7,
-    backgroundColor: ThemeColors.surfaceHigh,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 2,
-  },
-  checkboxSquareChecked: {
-    backgroundColor: '#135D43',
-  },
-  taskBodyTextCol: {
-    flex: 1,
-    gap: 3,
-  },
-  taskCardTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: ThemeColors.text,
-    lineHeight: 20,
-  },
-  taskCardTitleDone: {
-    textDecorationLine: 'line-through',
-    fontWeight: '600',
-    color: ThemeColors.textSecondary,
-  },
-  taskCardDesc: {
-    fontSize: 12,
-    color: ThemeColors.textSecondary,
-    lineHeight: 17,
-  },
-  taskFooterStrip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: 'rgba(242, 243, 255, 0.65)',
-    marginHorizontal: -15,
-    marginBottom: -15,
-    paddingHorizontal: 15,
-    paddingVertical: 10,
-  },
-  taskFooterLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-  },
-  taskFooterLeftText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: ThemeColors.textSecondary,
-  },
-  taskFooterRightDone: {
-    fontSize: 11,
-    color: ThemeColors.textMuted,
     fontWeight: '500',
   },
-  startNowPillBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(171, 241, 207, 0.60)',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: Radius.full,
-    gap: 4,
-  },
-  startNowPillText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#00442F',
-  },
-  fieldTipBanner: {
-    backgroundColor: '#F8FAFC',
-    borderRadius: 16,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    marginBottom: 14,
-  },
-  fieldTipText: {
-    flex: 1,
-    fontSize: 12,
-    color: ThemeColors.textSecondary,
-    lineHeight: 18,
+  emptyCard: {
+    marginTop: 4,
   },
   fabButton: {
     position: 'absolute',
-    right: 20,
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: '#006C49',
+    right: 16,
+    width: 52,
+    height: 52,
+    borderRadius: Radius.full,
+    backgroundColor: ThemeColors.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    elevation: 4,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 4,
-    zIndex: 99,
+    ...Shadows.fab,
+  },
+  errorBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: Radius.md,
+    padding: 10,
+    gap: 8,
+    marginBottom: 14,
+  },
+  errorBoxText: {
+    flex: 1,
+    fontSize: 12.5,
+    color: ThemeColors.loss,
+    fontWeight: '500',
+  },
+  fieldLabel: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: '#374151',
+    marginBottom: 8,
+  },
+  lahanSelectRow: {
+    gap: 8,
+    paddingBottom: 14,
+  },
+  lahanSelectChip: {
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    borderRadius: Radius.full,
+    backgroundColor: ThemeColors.surfaceLow,
+    borderWidth: 1,
+    borderColor: ThemeColors.border,
+  },
+  lahanSelectChipActive: {
+    backgroundColor: ThemeColors.primary,
+    borderColor: ThemeColors.primary,
+  },
+  lahanSelectText: {
+    fontSize: 12.5,
+    fontWeight: '500',
+    color: ThemeColors.text,
+  },
+  lahanSelectTextActive: {
+    color: '#FFFFFF',
+    fontWeight: '600',
   },
 });

@@ -4,14 +4,12 @@ import React, {
   useContext,
   useEffect,
   useCallback,
+  useMemo,
+  useRef,
   ReactNode,
 } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { AppStateStatus } from 'react-native';
-import {
-  useAppLifecycle,
-  LifecycleLogEntry,
-} from '../hooks/useAppLifecycle';
+import { useLifecycleActions } from './LifecycleContext';
 import {
   apiGet,
   apiPost,
@@ -48,10 +46,11 @@ import {
   mapPanenDTOtoModel,
   mapModelToPanenDTO,
 } from '../utils/mapper';
+import { releaseResource, trackResource } from '../utils/perfRegistry';
 
 // Re-export type model domain untuk kompatibilitas impor di seluruh komponen
 export type { Lahan, Jadwal, Jurnal, Panen } from '../types/api';
-export type { LifecycleLogEntry } from '../hooks/useAppLifecycle';
+export type { LifecycleLogEntry } from './LifecycleContext';
 
 /**
  * Kondisi Antarmuka API UI States (Slide 3 & 5 Pekan 6)
@@ -91,14 +90,13 @@ export type AppContextType = {
   simulateApiCondition: (scenario: SimulationScenario) => Promise<void>;
   clearError: () => void;
   clearCache: () => Promise<void>;
-  appState: AppStateStatus;
-  lastBackgroundAt: string | null;
-  lifecycleLogs: LifecycleLogEntry[];
 };
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export const AppProvider = ({ children }: { children: ReactNode }) => {
+  const { registerForegroundListener } = useLifecycleActions();
+
   const [lahanList, setLahanList] = useState<Lahan[]>([]);
   const [jadwalList, setJadwalList] = useState<Jadwal[]>([]);
   const [jurnalList, setJurnalList] = useState<Jurnal[]>([]);
@@ -114,6 +112,39 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   const [hasMoreJurnal, setHasMoreJurnal] = useState<boolean>(true);
   const [isLoadingMoreJurnal, setIsLoadingMoreJurnal] = useState<boolean>(false);
   const [pendingMutationCount, setPendingMutationCount] = useState<number>(0);
+
+  // Refs untuk menjaga stabilitas referensi callback & cleanup resource (Week 13)
+  const isMountedRef = useRef<boolean>(true);
+  const isCloudConnectedRef = useRef<boolean>(isCloudConnected);
+  const jadwalListRef = useRef<Jadwal[]>(jadwalList);
+  const panenListRef = useRef<Panen[]>(panenList);
+  const refetchAbortRef = useRef<AbortController | null>(null);
+  const loadMoreJurnalAbortRef = useRef<AbortController | null>(null);
+  const simTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const simTimerResourceRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    isCloudConnectedRef.current = isCloudConnected;
+  }, [isCloudConnected]);
+
+  useEffect(() => {
+    jadwalListRef.current = jadwalList;
+  }, [jadwalList]);
+
+  useEffect(() => {
+    panenListRef.current = panenList;
+  }, [panenList]);
+
+  const clearSimTimer = useCallback(() => {
+    if (simTimerRef.current) {
+      clearTimeout(simTimerRef.current);
+      simTimerRef.current = null;
+    }
+    if (simTimerResourceRef.current) {
+      releaseResource('timer', simTimerResourceRef.current);
+      simTimerResourceRef.current = null;
+    }
+  }, []);
 
   /**
    * Helper pemetaan error terpusat sesuai Slide 2, 4, 6, 7, 8, & 9 Pekan 6
@@ -177,66 +208,73 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     try {
       const res = await processMutationQueue();
       const remaining = await getPendingMutationCount();
-      setPendingMutationCount(remaining);
-      if (res.successCount > 0) {
+      if (isMountedRef.current) {
+        setPendingMutationCount(remaining);
+      }
+      if (res.successCount > 0 && isMountedRef.current) {
         const [lahanRes, jadwalRes, jurnalRes, panenRes] = await Promise.all([
           apiGet<LahanDTO[]>('/rest/v1/lahan?select=*'),
           apiGet<JadwalDTO[]>('/rest/v1/jadwal_perawatan?select=*'),
           getJurnalLapangan<JurnalDTO>({ limit: 20 }),
           getLaporanPanen<PanenDTO>({ limit: 20 }),
         ]);
-        setLahanList(Array.isArray(lahanRes) ? lahanRes.map(mapLahanDTOtoModel) : []);
-        setJadwalList(Array.isArray(jadwalRes) ? jadwalRes.map(mapJadwalDTOtoModel) : []);
-        setJurnalList(Array.isArray(jurnalRes) ? jurnalRes.map(mapJurnalDTOtoModel) : []);
-        setPanenList(Array.isArray(panenRes) ? panenRes.map(mapPanenDTOtoModel) : []);
-        setIsCloudConnected(true);
+        if (isMountedRef.current) {
+          setLahanList(Array.isArray(lahanRes) ? lahanRes.map(mapLahanDTOtoModel) : []);
+          setJadwalList(Array.isArray(jadwalRes) ? jadwalRes.map(mapJadwalDTOtoModel) : []);
+          setJurnalList(Array.isArray(jurnalRes) ? jurnalRes.map(mapJurnalDTOtoModel) : []);
+          setPanenList(Array.isArray(panenRes) ? panenRes.map(mapPanenDTOtoModel) : []);
+          setIsCloudConnected(true);
+        }
       }
       return res;
     } catch {
       const remaining = await getPendingMutationCount();
-      setPendingMutationCount(remaining);
+      if (isMountedRef.current) {
+        setPendingMutationCount(remaining);
+      }
       return { successCount: 0, failCount: 0, remainingCount: remaining };
     }
   }, []);
 
   /**
-   * Sinkronisasi ringan saat aplikasi kembali aktif ke Foreground (Week 12 - Task 03).
-   * Memeriksa antrean mutasi offline dan menyinkronkannya secara senyap tanpa memblokir UI.
+   * Sinkronisasi ringan saat aplikasi kembali aktif ke Foreground (Week 12 - Task 03)
+   * Terdaftar via LifecycleActionsContext agar AppContext tidak ikut re-render saat AppState berubah.
    */
-  const handleAppForeground = useCallback(() => {
-    void (async () => {
-      try {
-        const pendingCount = await getPendingMutationCount();
-        setPendingMutationCount(pendingCount);
-        if (pendingCount > 0 && isSupabaseConfigured()) {
-          await syncOfflineMutations();
+  useEffect(() => {
+    const unregister = registerForegroundListener(() => {
+      void (async () => {
+        try {
+          const pendingCount = await getPendingMutationCount();
+          if (isMountedRef.current) {
+            setPendingMutationCount(pendingCount);
+          }
+          if (pendingCount > 0 && isSupabaseConfigured()) {
+            await syncOfflineMutations();
+          }
+        } catch {
+          // Abaikan error latar belakang agar tidak mengganggu UI pengguna
         }
-      } catch {
-        // Abaikan error latar belakang agar tidak mengganggu UI pengguna
-      }
-    })();
-  }, [syncOfflineMutations]);
+      })();
+    });
 
-  const { appState, lastBackgroundAt, lifecycleLogs } = useAppLifecycle({
-    onForeground: handleAppForeground,
-  });
+    return unregister;
+  }, [registerForegroundListener, syncOfflineMutations]);
 
   /**
    * Mengambil seluruh data (lahan, jadwal, jurnal, panen) secara paralel dari Supabase PostgREST API
-   * dengan penanganan Loading, Success, Error, Timeout, dan Offline (Slide 2, 4, 6, 7, 10, & 11 Pekan 6).
+   * dengan pembatalan AbortController (Week 13 - Task 03 Resource Cleanup).
    */
   const refetchAll = useCallback(async () => {
+    refetchAbortRef.current?.abort();
+    const controller = new AbortController();
+    refetchAbortRef.current = controller;
+
     setIsLoading(true);
     setApiStatus('loading');
     setError(null);
     setErrorType(null);
     setStatusCode(null);
     setIsSimulationActive(false);
-
-    // Coba proses antrean mutasi yang tertunda jika ada koneksi
-    if (isSupabaseConfigured()) {
-      void syncOfflineMutations();
-    }
 
     // Jika konfigurasi Supabase belum disetel di .env
     if (!isSupabaseConfigured()) {
@@ -253,14 +291,16 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     }
 
     try {
+      const requestOpts: RequestInit = { signal: controller.signal };
       const [lahanRes, jadwalRes, jurnalRes, panenRes] = await Promise.all([
-        apiGet<LahanDTO[]>('/rest/v1/lahan?select=*'),
-        apiGet<JadwalDTO[]>('/rest/v1/jadwal_perawatan?select=*'),
-        getJurnalLapangan<JurnalDTO>({ limit: 20 }),
-        getLaporanPanen<PanenDTO>({ limit: 20 }),
+        apiGet<LahanDTO[]>('/rest/v1/lahan?select=*', requestOpts),
+        apiGet<JadwalDTO[]>('/rest/v1/jadwal_perawatan?select=*', requestOpts),
+        getJurnalLapangan<JurnalDTO>({ limit: 20 }, requestOpts),
+        getLaporanPanen<PanenDTO>({ limit: 20 }, requestOpts),
       ]);
 
-      // Jika fetch ke Supabase berhasil namun mengembalikan array kosong, pastikan state lokal di-set menjadi [] (bukan diisi data SEED).
+      if (!isMountedRef.current || controller.signal.aborted) return;
+
       setLahanList(Array.isArray(lahanRes) ? lahanRes.map(mapLahanDTOtoModel) : []);
       setJadwalList(Array.isArray(jadwalRes) ? jadwalRes.map(mapJadwalDTOtoModel) : []);
       setJurnalList(Array.isArray(jurnalRes) ? jurnalRes.map(mapJurnalDTOtoModel) : []);
@@ -271,27 +311,44 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       setStatusCode(200);
       setError(null);
       setErrorType(null);
-      setHasMoreJurnal(true);
+      setHasMoreJurnal(Array.isArray(jurnalRes) ? jurnalRes.length >= 20 : false);
       setJurnalPage(1);
+
+      // Sinkronkan antrean mutasi offline hanya setelah koneksi cloud terkonfirmasi aktif
+      void syncOfflineMutations();
     } catch (err: any) {
-      console.warn('[AppContext] API error saat refetchAll:', err?.message);
-      // Jika API mengalami error (Timeout/Offline), biarkan state tetap menggunakan data terakhir yang ada di memori,
-      // dan tampilkan pesan error network ke pengguna (jangan di-replace dengan data SEED).
-      applyErrorState(err);
+      if (err?.name === 'AbortError' || controller.signal.aborted) return;
+      if (isMountedRef.current) {
+        console.warn('[AppContext] API error saat refetchAll:', err?.message, err?.data ?? '');
+        applyErrorState(err);
+      }
     } finally {
-      setIsLoading(false);
+      if (isMountedRef.current && refetchAbortRef.current === controller) {
+        setIsLoading(false);
+      }
     }
   }, [applyErrorState, syncOfflineMutations]);
 
   /**
    * Logika paginasi Supabase untuk memuat data jurnal berikutnya (onEndReached)
+   * dengan pembatalan AbortController saat unmount / pemanggilan berulang.
    */
   const loadMoreJurnal = useCallback(async () => {
     if (isLoadingMoreJurnal || !hasMoreJurnal || !isSupabaseConfigured()) return;
+
+    loadMoreJurnalAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadMoreJurnalAbortRef.current = controller;
+
     setIsLoadingMoreJurnal(true);
     try {
       const nextPage = jurnalPage + 1;
-      const res = await getJurnalLapangan<JurnalDTO>({ page: nextPage, limit: 20 });
+      const res = await getJurnalLapangan<JurnalDTO>(
+        { page: nextPage, limit: 20 },
+        { signal: controller.signal }
+      );
+      if (!isMountedRef.current || controller.signal.aborted) return;
+
       if (Array.isArray(res)) {
         if (res.length < 20) {
           setHasMoreJurnal(false);
@@ -301,23 +358,24 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
           setJurnalPage(nextPage);
         }
       }
-    } catch {
+    } catch (err: any) {
+      if (err?.name === 'AbortError') return;
       // Pertahankan data yang ada jika terjadi gangguan jaringan pada pagination
     } finally {
-      setIsLoadingMoreJurnal(false);
+      if (isMountedRef.current && !controller.signal.aborted) {
+        setIsLoadingMoreJurnal(false);
+      }
     }
   }, [isLoadingMoreJurnal, hasMoreJurnal, jurnalPage]);
 
   /**
-   * Simulator Kondisi API untuk mempermudah pengujian & demo Sprint 05 (Slide 12 & 14 Pekan 6):
-   * - 'normal': Request asli ke Supabase (200 OK)
-   * - 'offline': Simulasi Tidak Ada Koneksi Internet (Network Error)
-   * - 'timeout': Simulasi Server Lambat / Request Timeout (408)
-   * - 'http_404': Simulasi Resource Tidak Ditemukan (404 Client Error)
-   * - 'http_500': Simulasi Gangguan Server (500 Internal Server Error)
+   * Simulator Kondisi API untuk mempermudah pengujian & demo Sprint 05 (Slide 12 & 14 Pekan 6)
+   * Timer simulasi dibersihkan secara aman pada cleanup/pemanggilan ulang (Week 13).
    */
   const simulateApiCondition = useCallback(
     async (scenario: SimulationScenario) => {
+      clearSimTimer();
+
       if (scenario === 'normal') {
         setIsSimulationActive(false);
         await refetchAll();
@@ -331,8 +389,17 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       setStatusCode(null);
       setIsSimulationActive(true);
 
-      // Jeda singkat agar transisi Loading Indicator terlihat jelas oleh penguji (Slide 10 & 12)
-      await new Promise((resolve) => setTimeout(resolve, 600));
+      await new Promise<void>((resolve) => {
+        simTimerResourceRef.current = trackResource('timer', 'api-sim-delay');
+        simTimerRef.current = setTimeout(() => {
+          simTimerRef.current = null;
+          releaseResource('timer', simTimerResourceRef.current);
+          simTimerResourceRef.current = null;
+          resolve();
+        }, 600);
+      });
+
+      if (!isMountedRef.current) return;
 
       try {
         if (scenario === 'offline') {
@@ -367,21 +434,24 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       } catch (err: any) {
         applyErrorState(err);
       } finally {
-        setIsLoading(false);
+        if (isMountedRef.current) {
+          setIsLoading(false);
+        }
       }
     },
-    [refetchAll, applyErrorState]
+    [refetchAll, applyErrorState, clearSimTimer]
   );
 
-  // Hook useEffect untuk initial data fetch saat aplikasi dimuat
+  // Hook useEffect untuk initial data fetch saat aplikasi dimuat + cleanup penuh saat unmount
   useEffect(() => {
-    let isMounted = true;
+    isMountedRef.current = true;
+    const controller = new AbortController();
+    refetchAbortRef.current = controller;
 
     const loadInitialData = async () => {
-      // Inisialisasi hitungan antrean mutasi offline
       try {
         const pendingCount = await getPendingMutationCount();
-        if (isMounted) {
+        if (isMountedRef.current) {
           setPendingMutationCount(pendingCount);
         }
       } catch {
@@ -389,7 +459,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       }
 
       if (!isSupabaseConfigured()) {
-        if (isMounted) {
+        if (isMountedRef.current) {
           setLahanList([]);
           setJadwalList([]);
           setJurnalList([]);
@@ -405,35 +475,39 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
 
       try {
         setApiStatus('loading');
-        // Sinkronisasikan mutasi offline yang sempat tertunda jika ada koneksi
-        void syncOfflineMutations();
 
+        const requestOpts: RequestInit = { signal: controller.signal };
         const [lahanRes, jadwalRes, jurnalRes, panenRes] = await Promise.all([
-          apiGet<LahanDTO[]>('/rest/v1/lahan?select=*'),
-          apiGet<JadwalDTO[]>('/rest/v1/jadwal_perawatan?select=*'),
-          getJurnalLapangan<JurnalDTO>({ limit: 20 }),
-          getLaporanPanen<PanenDTO>({ limit: 20 }),
+          apiGet<LahanDTO[]>('/rest/v1/lahan?select=*', requestOpts),
+          apiGet<JadwalDTO[]>('/rest/v1/jadwal_perawatan?select=*', requestOpts),
+          getJurnalLapangan<JurnalDTO>({ limit: 20 }, requestOpts),
+          getLaporanPanen<PanenDTO>({ limit: 20 }, requestOpts),
         ]);
 
-        if (isMounted) {
+        if (isMountedRef.current && !controller.signal.aborted) {
           setLahanList(Array.isArray(lahanRes) ? lahanRes.map(mapLahanDTOtoModel) : []);
           setJadwalList(Array.isArray(jadwalRes) ? jadwalRes.map(mapJadwalDTOtoModel) : []);
           setJurnalList(Array.isArray(jurnalRes) ? jurnalRes.map(mapJurnalDTOtoModel) : []);
           setPanenList(Array.isArray(panenRes) ? panenRes.map(mapPanenDTOtoModel) : []);
+          setHasMoreJurnal(Array.isArray(jurnalRes) ? jurnalRes.length >= 20 : false);
 
           setIsCloudConnected(true);
           setApiStatus('success');
           setStatusCode(200);
           setError(null);
           setErrorType(null);
+
+          // Sinkronkan mutasi offline yang tertunda hanya setelah koneksi cloud terkonfirmasi aktif
+          void syncOfflineMutations();
         }
       } catch (err: any) {
-        if (isMounted) {
-          console.warn('[AppContext] Gagal memuat data awal dari cloud:', err?.message);
+        if (err?.name === 'AbortError' || controller.signal.aborted) return;
+        if (isMountedRef.current) {
+          console.warn('[AppContext] Gagal memuat data awal dari cloud:', err?.message, err?.data ?? '');
           applyErrorState(err);
         }
       } finally {
-        if (isMounted) {
+        if (isMountedRef.current && refetchAbortRef.current === controller) {
           setIsLoading(false);
         }
       }
@@ -442,9 +516,13 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     void loadInitialData();
 
     return () => {
-      isMounted = false;
+      isMountedRef.current = false;
+      controller.abort();
+      refetchAbortRef.current?.abort();
+      loadMoreJurnalAbortRef.current?.abort();
+      clearSimTimer();
     };
-  }, [applyErrorState, syncOfflineMutations]);
+  }, [applyErrorState, syncOfflineMutations, clearSimTimer]);
 
   /**
    * Membersihkan seluruh data cache lokal AsyncStorage dan mereset memori state AppContext
@@ -470,10 +548,10 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   /**
    * Menambahkan Lahan Baru (POST /rest/v1/lahan) dengan Penanganan Error dan Offline Mutation Queue
    */
-  const addLahan = async (lahanData: Omit<Lahan, 'id'>) => {
+  const addLahan = useCallback(async (lahanData: Omit<Lahan, 'id'>) => {
     const dto = mapModelToLahanDTO(lahanData);
 
-    if (isSupabaseConfigured() && isCloudConnected) {
+    if (isSupabaseConfigured() && isCloudConnectedRef.current) {
       try {
         let insertedDto: LahanDTO | null = null;
         try {
@@ -487,8 +565,6 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
             errMsg.includes('column') ||
             postErr?.status === 400;
 
-          // Jika Supabase menolak karena kolom LBS (latitude/longitude/address) belum ada di tabel Supabase,
-          // lakukan retry otomatis menggunakan core fields agar data tetap tersimpan ke cloud secara permanen.
           if (isSchemaError && (dto.latitude !== undefined || dto.longitude !== undefined || dto.address !== undefined)) {
             const coreDto: LahanDTO = {
               nama: dto.nama,
@@ -515,7 +591,6 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
         }
       } catch (err: any) {
         console.warn('[AppContext] Gagal simpan ke cloud, enqueue ke antrean mutasi offline:', err.message);
-        // Sanitasi payload antrean agar tidak menimbulkan error skema berulang saat sinkronisasi
         const queuePayload: LahanDTO = {
           nama: dto.nama,
           luas: dto.luas,
@@ -546,21 +621,20 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       setPendingMutationCount(count);
     }
 
-    // Update optimis ke state lokal
     const newLahan: Lahan = {
       ...lahanData,
       id: `offline_${Date.now()}`,
     };
     setLahanList((prev) => [...prev, newLahan]);
-  };
+  }, []);
 
   /**
    * Menambahkan Jadwal Perawatan Baru (POST /rest/v1/jadwal_perawatan) dengan Offline Queue
    */
-  const addJadwal = async (jadwalData: Omit<Jadwal, 'id' | 'selesai'>) => {
+  const addJadwal = useCallback(async (jadwalData: Omit<Jadwal, 'id' | 'selesai'>) => {
     const dto = mapModelToJadwalDTO(jadwalData);
 
-    if (isSupabaseConfigured() && isCloudConnected) {
+    if (isSupabaseConfigured() && isCloudConnectedRef.current) {
       try {
         const res = await apiPost<JadwalDTO[] | JadwalDTO>('/rest/v1/jadwal_perawatan', dto);
         const insertedDto = Array.isArray(res) ? res[0] : res;
@@ -589,30 +663,27 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       setPendingMutationCount(count);
     }
 
-    // Update optimis ke state lokal
     const newJadwal: Jadwal = {
       ...jadwalData,
       id: `offline_${Date.now()}`,
       selesai: false,
     };
     setJadwalList((prev) => [...prev, newJadwal]);
-  };
+  }, []);
 
   /**
    * Memperbarui Status Penyelesaian Jadwal (PATCH /rest/v1/jadwal_perawatan?id=eq.{id})
    */
-  const toggleJadwalSelesai = async (id: string) => {
-    const current = jadwalList.find((j) => j.id === id);
+  const toggleJadwalSelesai = useCallback(async (id: string) => {
+    const current = jadwalListRef.current.find((j) => j.id === id);
     if (!current) return;
     const nextStatus = !current.selesai;
 
-    // Optimistic Update pada state lokal
     setJadwalList((prev) =>
       prev.map((j) => (j.id === id ? { ...j, selesai: nextStatus } : j))
     );
 
-    // Kirim PATCH ke Supabase atau simpan ke offline mutation queue
-    if (isSupabaseConfigured() && isCloudConnected && !id.startsWith('offline_')) {
+    if (isSupabaseConfigured() && isCloudConnectedRef.current && !id.startsWith('offline_')) {
       try {
         await apiPatch<JadwalDTO[]>(
           `/rest/v1/jadwal_perawatan?id=eq.${id}`,
@@ -637,15 +708,15 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       const count = await getPendingMutationCount();
       setPendingMutationCount(count);
     }
-  };
+  }, []);
 
   /**
    * Menambahkan Catatan Jurnal Lapangan Baru (POST /rest/v1/jurnal_lapangan)
    */
-  const addJurnal = async (jurnalData: Omit<Jurnal, 'id'>) => {
+  const addJurnal = useCallback(async (jurnalData: Omit<Jurnal, 'id'>) => {
     const dto = mapModelToJurnalDTO(jurnalData);
 
-    if (isSupabaseConfigured() && isCloudConnected) {
+    if (isSupabaseConfigured() && isCloudConnectedRef.current) {
       try {
         const res = await apiPost<JurnalDTO[] | JurnalDTO>('/rest/v1/jurnal_lapangan', dto);
         const insertedDto = Array.isArray(res) ? res[0] : res;
@@ -674,21 +745,20 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       setPendingMutationCount(count);
     }
 
-    // Update optimis ke state lokal
     const newJurnal: Jurnal = {
       ...jurnalData,
       id: `offline_${Date.now()}`,
     };
     setJurnalList((prev) => [newJurnal, ...prev]);
-  };
+  }, []);
 
   /**
    * Menambahkan Laporan Hasil Panen Baru (POST /rest/v1/laporan_panen)
    */
-  const addPanen = async (panenData: Omit<Panen, 'id'>) => {
+  const addPanen = useCallback(async (panenData: Omit<Panen, 'id'>) => {
     const dto = mapModelToPanenDTO(panenData);
 
-    if (isSupabaseConfigured() && isCloudConnected) {
+    if (isSupabaseConfigured() && isCloudConnectedRef.current) {
       try {
         const res = await apiPost<PanenDTO[] | PanenDTO>('/rest/v1/laporan_panen', dto);
         const insertedDto = Array.isArray(res) ? res[0] : res;
@@ -717,41 +787,38 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       setPendingMutationCount(count);
     }
 
-    // Update optimis ke state lokal
     const newPanen: Panen = {
       ...panenData,
       id: `offline_${Date.now()}`,
       isCompleted: panenData.isCompleted ?? false,
     };
     setPanenList((prev) => [newPanen, ...prev]);
-  };
+  }, []);
 
   /**
    * Mengubah status verifikasi/penyelesaian panen (Task 03: PATCH parsial isCompleted / selesai)
    */
-  const togglePanenStatus = async (id: string) => {
-    const current = panenList.find((p) => p.id === id);
+  const togglePanenStatus = useCallback(async (id: string) => {
+    const current = panenListRef.current.find((p) => p.id === id);
     if (!current) return;
     const nextStatus = !current.isCompleted;
 
-    // Mutation Immutable State lokal
     setPanenList((prev) =>
       prev.map((item) => (item.id === id ? { ...item, isCompleted: nextStatus } : item))
     );
 
-    // Kirim PATCH ke Supabase atau simpan ke antrean offline jika jaringan terputus
-    if (isSupabaseConfigured() && isCloudConnected && !id.startsWith('offline_')) {
+    if (isSupabaseConfigured() && isCloudConnectedRef.current && !id.startsWith('offline_')) {
       try {
         await apiPatch<PanenDTO[]>(
           `/rest/v1/laporan_panen?id=eq.${id}`,
-          { selesai: nextStatus, is_completed: nextStatus }
+          { selesai: nextStatus }
         );
       } catch (err: any) {
         console.warn('[AppContext] Gagal update status panen di cloud, enqueue ke offline mutation queue:', err.message);
         await enqueueMutation({
           endpoint: `/rest/v1/laporan_panen?id=eq.${id}`,
           method: 'PATCH',
-          payload: { selesai: nextStatus, is_completed: nextStatus },
+          payload: { selesai: nextStatus },
         });
         const count = await getPendingMutationCount();
         setPendingMutationCount(count);
@@ -760,48 +827,75 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       await enqueueMutation({
         endpoint: `/rest/v1/laporan_panen?id=eq.${id}`,
         method: 'PATCH',
-        payload: { selesai: nextStatus, is_completed: nextStatus },
+        payload: { selesai: nextStatus },
       });
       const count = await getPendingMutationCount();
       setPendingMutationCount(count);
     }
-  };
+  }, []);
+
+  const contextValue = useMemo<AppContextType>(
+    () => ({
+      lahanList,
+      addLahan,
+      jadwalList,
+      addJadwal,
+      toggleJadwalSelesai,
+      jurnalList,
+      addJurnal,
+      panenList,
+      setPanenList,
+      addPanen,
+      togglePanenStatus,
+      isLoading,
+      apiStatus,
+      error,
+      errorType,
+      statusCode,
+      isCloudConnected,
+      isSimulationActive,
+      pendingMutationCount,
+      syncOfflineMutations,
+      refetchAll,
+      loadMoreJurnal,
+      hasMoreJurnal,
+      isLoadingMoreJurnal,
+      simulateApiCondition,
+      clearError,
+      clearCache,
+    }),
+    [
+      lahanList,
+      addLahan,
+      jadwalList,
+      addJadwal,
+      toggleJadwalSelesai,
+      jurnalList,
+      addJurnal,
+      panenList,
+      addPanen,
+      togglePanenStatus,
+      isLoading,
+      apiStatus,
+      error,
+      errorType,
+      statusCode,
+      isCloudConnected,
+      isSimulationActive,
+      pendingMutationCount,
+      syncOfflineMutations,
+      refetchAll,
+      loadMoreJurnal,
+      hasMoreJurnal,
+      isLoadingMoreJurnal,
+      simulateApiCondition,
+      clearError,
+      clearCache,
+    ]
+  );
 
   return (
-    <AppContext.Provider
-      value={{
-        lahanList,
-        addLahan,
-        jadwalList,
-        addJadwal,
-        toggleJadwalSelesai,
-        jurnalList,
-        addJurnal,
-        panenList,
-        setPanenList,
-        addPanen,
-        togglePanenStatus,
-        isLoading,
-        apiStatus,
-        error,
-        errorType,
-        statusCode,
-        isCloudConnected,
-        isSimulationActive,
-        pendingMutationCount,
-        syncOfflineMutations,
-        refetchAll,
-        loadMoreJurnal,
-        hasMoreJurnal,
-        isLoadingMoreJurnal,
-        simulateApiCondition,
-        clearError,
-        clearCache,
-        appState,
-        lastBackgroundAt,
-        lifecycleLogs,
-      }}
-    >
+    <AppContext.Provider value={contextValue}>
       {children}
     </AppContext.Provider>
   );

@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ThemeColors, Radius, Spacing } from '../constants/theme';
+import { ThemeColors, Radius, Shadows, Spacing } from '../constants/theme';
 
 export interface FormModalProps {
   visible: boolean;
@@ -32,7 +32,7 @@ export const FormModal: React.FC<FormModalProps> = ({
   onClose,
   title,
   subtitle,
-  iconName = 'plus-circle-outline',
+  iconName: _iconName = 'plus-circle-outline',
   children,
 }) => {
   const insets = useSafeAreaInsets();
@@ -65,20 +65,11 @@ export const FormModal: React.FC<FormModalProps> = ({
 
           {/* Modal Header */}
           <View style={styles.headerRow}>
-            <View style={styles.headerLeft}>
-              <View style={styles.iconCircle}>
-                <MaterialCommunityIcons
-                  name={iconName}
-                  size={20}
-                  color={ThemeColors.primary}
-                />
-              </View>
-              <View style={styles.titleCol}>
-                <Text style={styles.titleText}>{title}</Text>
-                {subtitle ? (
-                  <Text style={styles.subtitleText}>{subtitle}</Text>
-                ) : null}
-              </View>
+            <View style={styles.titleCol}>
+              <Text style={styles.titleText}>{title}</Text>
+              {subtitle ? (
+                <Text style={styles.subtitleText}>{subtitle}</Text>
+              ) : null}
             </View>
 
             <TouchableOpacity
@@ -89,7 +80,7 @@ export const FormModal: React.FC<FormModalProps> = ({
             >
               <MaterialCommunityIcons
                 name="close"
-                size={22}
+                size={20}
                 color={ThemeColors.textSecondary}
               />
             </TouchableOpacity>
@@ -113,19 +104,18 @@ export const FormModal: React.FC<FormModalProps> = ({
 const styles = StyleSheet.create({
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.45)', // Backdrop dim tenang
+    backgroundColor: 'rgba(17, 24, 39, 0.42)',
     justifyContent: 'flex-end',
   },
   backdropTouch: {
     flex: 1,
   },
   sheetContainer: {
-    backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: Radius.xxl, // 24px
-    borderTopRightRadius: Radius.xxl,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    maxHeight: '85%',
+    backgroundColor: ThemeColors.surface,
+    borderTopLeftRadius: Radius.sheetTop,
+    borderTopRightRadius: Radius.sheetTop,
+    maxHeight: '86%',
+    ...Shadows.sheetTop,
   },
   dragHandleContainer: {
     alignItems: 'center',
@@ -133,53 +123,41 @@ const styles = StyleSheet.create({
     paddingBottom: 6,
   },
   dragHandlePill: {
-    width: 38,
+    width: 36,
     height: 4,
     borderRadius: 2,
-    backgroundColor: '#CBD5E1',
+    backgroundColor: ThemeColors.outlineStrong,
   },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: Spacing.margin,
-    paddingVertical: Spacing.sm,
+    paddingTop: 4,
+    paddingBottom: 14,
     borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
-  },
-  headerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flex: 1,
-    paddingRight: Spacing.sm,
-  },
-  iconCircle: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: '#ECFDF5',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginRight: 12,
+    borderBottomColor: ThemeColors.border,
   },
   titleCol: {
     flex: 1,
+    paddingRight: Spacing.sm,
   },
   titleText: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#0F172A', // Slate gelap pekat
+    fontSize: 17,
+    fontWeight: '600',
+    color: ThemeColors.text,
+    letterSpacing: -0.2,
   },
   subtitleText: {
-    fontSize: 12,
-    color: '#64748B', // Abu-abu redup
+    fontSize: 13,
+    color: ThemeColors.textSecondary,
     marginTop: 2,
   },
   closeBtn: {
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: ThemeColors.surfaceLow,
     justifyContent: 'center',
     alignItems: 'center',
   },

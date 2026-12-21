@@ -1,25 +1,50 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
   TouchableOpacity,
+  TextInput,
   RefreshControl,
   ActivityIndicator,
+  Alert,
 } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useRouter, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ThemeColors, Radius, Spacing, Shadows } from '../../constants/theme';
+import {
+  FontFamilies,
+  Radius,
+  Shadows,
+  Spacing,
+  ThemeColors,
+} from '../../constants/theme';
 import { useAppContext } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
 import { usePreferences } from '../../context/PreferencesContext';
 import { EmptyState } from '../../components/EmptyState';
 import { ErrorState } from '../../components/ErrorState';
 import { useAccelerometer } from '../../hooks/useAccelerometer';
+import { calculateHstDays, formatRupiah } from '../../utils/formatters';
+import { recordRender } from '../../utils/perfRegistry';
+
+type CropFilter = 'Semua' | 'Padi' | 'Jagung' | 'Palawija';
+
+const CROP_FILTERS: CropFilter[] = ['Semua', 'Padi', 'Jagung', 'Palawija'];
+
+function getTimeGreeting(): string {
+  const hour = new Date().getHours();
+  if (hour >= 4 && hour < 11) return 'Selamat pagi';
+  if (hour >= 11 && hour < 15) return 'Selamat siang';
+  if (hour >= 15 && hour < 19) return 'Selamat sore';
+  return 'Selamat malam';
+}
 
 export default function BerandaScreen() {
+  recordRender('BerandaScreen');
+
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const {
@@ -36,9 +61,20 @@ export default function BerandaScreen() {
   } = useAppContext();
   const { user } = useAuth();
   const { displayName, compactMode } = usePreferences();
-  const resolvedDisplayName = displayName.trim() || user?.name || 'Petani HarianTani';
+
+  const resolvedDisplayName = displayName.trim() || user?.name || 'Petani';
+  const avatarInitials =
+    resolvedDisplayName
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((w) => w[0]?.toUpperCase() || '')
+      .join('') || 'PT';
+
   const [refreshing, setRefreshing] = useState(false);
   const [weatherTemp, setWeatherTemp] = useState<number>(28);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [cropFilter, setCropFilter] = useState<CropFilter>('Semua');
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -52,84 +88,123 @@ export default function BerandaScreen() {
     await onRefresh();
   }, [refreshing, onRefresh]);
 
-  // Headless Shake-to-Refresh (> 1.78g) berjalan di background
+  // Headless Shake-to-Refresh (> 1.78g) di background tanpa UI koordinat mentah
   useAccelerometer({
     onShake: handleShakeRefresh,
+    headless: true,
   });
 
-  const todayStr = new Date().toISOString().split('T')[0];
-  const jadwalHariIni = jadwalList.filter((j) => j.tanggal === todayStr);
-  const tugasSelesai = jadwalHariIni.filter((j) => j.selesai).length;
-  const tugasBelumSelesai = jadwalHariIni.filter((j) => !j.selesai).length;
+  const handleNotificationPress = useCallback(() => {
+    Alert.alert(
+      'Ringkasan Lapangan',
+      `• Cuaca saat ini ${weatherTemp}°C Cerah\n• ${lahanList.length} petak lahan terdaftar\n• Cek agenda perawatan harian di tab Jadwal`,
+      [{ text: 'Mengerti' }]
+    );
+  }, [weatherTemp, lahanList.length]);
 
-  const dateOptions: Intl.DateTimeFormatOptions = {
-    weekday: 'long',
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric',
-  };
-  const todayFormatted = new Date().toLocaleDateString('id-ID', dateOptions);
+  const handleCycleFilter = useCallback(() => {
+    setCropFilter((prev) => {
+      const idx = CROP_FILTERS.indexOf(prev);
+      return CROP_FILTERS[(idx + 1) % CROP_FILTERS.length];
+    });
+  }, []);
 
-  const formatRupiah = (angka: number) => {
-    return new Intl.NumberFormat('id-ID', {
-      style: 'currency',
-      currency: 'IDR',
-      maximumFractionDigits: 0,
-    }).format(angka);
-  };
-
-  const formatCompactRupiah = (angka: number) => {
-    const abs = Math.abs(angka);
-    if (abs >= 1_000_000) {
-      return `Rp ${(angka / 1_000_000).toFixed(1)}M`;
+  const lahanNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const l of lahanList) {
+      map.set(l.id, l.nama);
     }
-    if (abs >= 1_000) {
-      return `Rp ${Math.round(angka / 1_000)}rb`;
-    }
-    return formatRupiah(angka);
-  };
+    return map;
+  }, [lahanList]);
 
-  // Kas Usaha Calculation
-  const totalPendapatan = panenList.reduce(
-    (acc, curr) => acc + curr.jumlah * curr.hargaJual,
-    0
-  );
-  const totalBiaya = jurnalList.reduce((acc, curr) => acc + curr.biaya, 0);
-  const kasUsaha = totalPendapatan - totalBiaya;
+  const { jadwalHariIni, filteredJadwalHariIni, tugasSelesai, tugasBelumSelesai } =
+    useMemo(() => {
+      const todayIso = new Date().toISOString().split('T')[0];
+      const todayTasks = jadwalList.filter((j) => j.tanggal === todayIso);
+      let done = 0;
+      for (const t of todayTasks) {
+        if (t.selesai) done += 1;
+      }
 
-  // Featured Lahan
-  const featuredLahan = lahanList[0];
-  const getUmurDays = (tgl?: string) => {
-    if (!tgl) return 38;
-    try {
-      const start = new Date(tgl);
-      const now = new Date();
-      const diff = Math.ceil(
-        Math.abs(now.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)
-      );
-      return isNaN(diff) || diff <= 0 ? 38 : diff;
-    } catch {
-      return 38;
-    }
-  };
-  const hstDays = getUmurDays(featuredLahan?.tanggalTanam);
-  const totalCycleDays = 115;
-  const hstPercent = Math.min(
-    100,
-    Math.max(10, Math.round((hstDays / totalCycleDays) * 100))
-  );
-  const sisaHari = Math.max(0, totalCycleDays - hstDays);
+      const q = searchQuery.trim().toLowerCase();
+      const filtered = q
+        ? todayTasks.filter((t) => {
+            const lahanName = (lahanNameMap.get(t.idLahan) || '').toLowerCase();
+            return (
+              t.kegiatan.toLowerCase().includes(q) || lahanName.includes(q)
+            );
+          })
+        : todayTasks;
+
+      return {
+        jadwalHariIni: todayTasks,
+        filteredJadwalHariIni: filtered,
+        tugasSelesai: done,
+        tugasBelumSelesai: todayTasks.length - done,
+      };
+    }, [jadwalList, searchQuery, lahanNameMap]);
+
+  const kasUsaha = useMemo(() => {
+    const totalPendapatan = panenList.reduce(
+      (acc, curr) => acc + curr.jumlah * curr.hargaJual,
+      0
+    );
+    const totalBiaya = jurnalList.reduce((acc, curr) => acc + curr.biaya, 0);
+    return totalPendapatan - totalBiaya;
+  }, [panenList, jurnalList]);
+
+  const filteredLahanList = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return lahanList.filter((l) => {
+      if (cropFilter !== 'Semua') {
+        const lower = l.tanaman.toLowerCase();
+        if (cropFilter === 'Padi' && !lower.includes('padi')) return false;
+        if (cropFilter === 'Jagung' && !lower.includes('jagung')) return false;
+        if (
+          cropFilter === 'Palawija' &&
+          (lower.includes('padi') || lower.includes('jagung'))
+        ) {
+          return false;
+        }
+      }
+      if (q) {
+        return (
+          l.nama.toLowerCase().includes(q) ||
+          l.tanaman.toLowerCase().includes(q) ||
+          (l.address || '').toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [lahanList, cropFilter, searchQuery]);
+
+  const featuredLahan = filteredLahanList[0] ?? lahanList[0];
+  const totalCycleDays = featuredLahan?.tanaman.toLowerCase().includes('jagung')
+    ? 95
+    : 115;
+
+  const { hstDays, hstPercent, sisaHari } = useMemo(() => {
+    const days = calculateHstDays(featuredLahan?.tanggalTanam, 1);
+    const pct = Math.min(
+      100,
+      Math.max(8, Math.round((days / totalCycleDays) * 100))
+    );
+    return {
+      hstDays: days,
+      hstPercent: pct,
+      sisaHari: Math.max(0, totalCycleDays - days),
+    };
+  }, [featuredLahan?.tanggalTanam, totalCycleDays]);
 
   if (isLoading && !refreshing) {
     return (
       <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color={ThemeColors.primaryContainer} />
-        <Text style={styles.loadingText}>Memuat dashboard lapangan...</Text>
+        <ActivityIndicator size="large" color={ThemeColors.primary} />
+        <Text style={styles.loadingText}>Memuat ringkasan lapangan...</Text>
       </View>
     );
   }
 
-  // Full Screen Error / Offline / Timeout State (Hanya jika belum ada data sama sekali di memori)
   const hasDataInMemory =
     lahanList.length > 0 ||
     jadwalList.length > 0 ||
@@ -140,13 +215,19 @@ export default function BerandaScreen() {
     return (
       <ScrollView
         style={styles.container}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          {
+            paddingTop: Math.max(insets.top, 16) + 12,
+            paddingBottom: 112,
+          },
+        ]}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
-            colors={[ThemeColors.primaryContainer]}
-            tintColor={ThemeColors.primaryContainer}
+            colors={[ThemeColors.primary]}
+            tintColor={ThemeColors.primary}
           />
         }
       >
@@ -172,324 +253,347 @@ export default function BerandaScreen() {
       style={styles.container}
       contentContainerStyle={[
         styles.scrollContent,
-        compactMode && { paddingHorizontal: 14, paddingTop: 12 },
         {
-          paddingBottom: Math.max(insets.bottom, 16) + 28,
+          paddingTop: Math.max(insets.top, 16) + 10,
+          paddingBottom: Math.max(insets.bottom, 16) + 112,
         },
+        compactMode && { gap: 14 },
       ]}
       showsVerticalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled"
       refreshControl={
         <RefreshControl
           refreshing={refreshing}
           onRefresh={onRefresh}
-          colors={[ThemeColors.primaryContainer]}
-          tintColor={ThemeColors.primaryContainer}
+          colors={[ThemeColors.primary]}
+          tintColor={ThemeColors.primary}
         />
       }
     >
-      {/* Network Error Alert Banner saat data terakhir di memori dipertahankan */}
+      {/* 1. Compact Header (Avatar -> /profil, Weather Greeting, Bell) */}
+      <View style={styles.headerRow}>
+        <TouchableOpacity
+          style={styles.headerLeft}
+          onPress={() => router.push('/profil' as Href)}
+          activeOpacity={0.8}
+          accessibilityRole="button"
+          accessibilityLabel="Buka profil petani"
+        >
+          <View style={styles.avatarCircle}>
+            <Text style={styles.avatarText}>{avatarInitials}</Text>
+          </View>
+          <View style={styles.greetingCol}>
+            <Text style={styles.weatherGreetingText} numberOfLines={1}>
+              {getTimeGreeting()} • {weatherTemp}°C Cerah
+            </Text>
+            <Text style={styles.userNameText} numberOfLines={1}>
+              {resolvedDisplayName}
+            </Text>
+          </View>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.bellButton}
+          onPress={handleNotificationPress}
+          activeOpacity={0.8}
+          accessibilityRole="button"
+          accessibilityLabel="Notifikasi ringkasan lapangan"
+        >
+          <MaterialCommunityIcons
+            name="bell-outline"
+            size={21}
+            color={ThemeColors.text}
+          />
+          <View style={styles.bellDot} />
+        </TouchableOpacity>
+      </View>
+
+      {/* Network Error Banner */}
       {error && hasDataInMemory && (
-        <View style={{ marginBottom: 14 }}>
-          <ErrorState
-            compact
-            type={
-              apiStatus === 'offline'
-                ? 'offline'
-                : apiStatus === 'timeout'
-                  ? 'timeout'
-                  : 'error'
-            }
-            statusCode={statusCode}
-            message={error}
-            onRetry={onRefresh}
-            isRetrying={refreshing}
-          />
-        </View>
+        <ErrorState
+          compact
+          type={
+            apiStatus === 'offline'
+              ? 'offline'
+              : apiStatus === 'timeout'
+                ? 'timeout'
+                : 'error'
+          }
+          statusCode={statusCode}
+          message={error}
+          onRetry={onRefresh}
+          isRetrying={refreshing}
+        />
       )}
-      {/* 1. Greeting & Compact Weather Pill (Diet Dashboard) */}
-      <View style={[styles.greetingSection, compactMode && { marginBottom: 10 }]}>
-        <View style={styles.greetingTopRow}>
-          <View style={styles.greetingTextCol}>
-            <View style={styles.greetingMetaRow}>
-              <View style={styles.dashboardPill}>
-                <View style={styles.dashboardPillDot} />
-                <Text style={styles.dashboardPillText}>DASHBOARD LAPANGAN</Text>
-              </View>
-              <View style={styles.weatherMiniBadge}>
-                <Text style={styles.weatherMiniText}>🌤️ {weatherTemp}°C Cerah</Text>
-              </View>
-            </View>
-            <Text style={styles.greetingTitle}>
-              Halo, {resolvedDisplayName}
-            </Text>
-            <Text style={styles.greetingDateText}>{todayFormatted}</Text>
-          </View>
 
-          <View style={styles.waveIconBox}>
-            <MaterialCommunityIcons
-              name="hand-wave"
-              size={20}
-              color="#FFFFFF"
-            />
-          </View>
-        </View>
-      </View>
-
-      {/* 2. Quick Action Buttons */}
-      <View style={[styles.quickActionsRow, compactMode && { marginBottom: 12, gap: 8 }]}>
-        <TouchableOpacity
-          style={styles.actionBtnOutline}
-          onPress={() => router.push('/(tabs)/jurnal')}
-          activeOpacity={0.85}
-        >
+      {/* 2. Pill Search Bar + Circular Filter Button */}
+      <View style={styles.searchFilterRow}>
+        <View style={styles.searchPill}>
           <MaterialCommunityIcons
-            name="notebook-edit-outline"
+            name="magnify"
             size={20}
-            color="#135D43"
+            color={ThemeColors.textSecondary}
           />
-          <Text style={styles.actionBtnOutlineText}>+ Catat Jurnal</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.actionBtnSolid}
-          onPress={() => router.push('/(tabs)/panen')}
-          activeOpacity={0.85}
-        >
-          <MaterialCommunityIcons
-            name="sprout"
-            size={20}
-            color="#6CF8BB"
+          <TextInput
+            style={styles.searchInput}
+            placeholder="Cari lahan atau agenda..."
+            placeholderTextColor={ThemeColors.textSecondary}
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            returnKeyType="search"
           />
-          <Text style={styles.actionBtnSolidText}>+ Catat Panen</Text>
-        </TouchableOpacity>
-      </View>
-
-      {/* 3. Three-Column Metric Summary Cards */}
-      <View style={styles.threeMetricsRow}>
-        {/* Card 1: Lahan Aktif */}
-        <TouchableOpacity
-          style={[styles.miniMetricCard, styles.miniMetricEmerald]}
-          onPress={() => router.push('/(tabs)/lahan')}
-          activeOpacity={0.85}
-        >
-          <View style={styles.miniMetricTop}>
-            <Text style={styles.miniMetricLabel}>Lahan{'\n'}Aktif</Text>
-            <View style={styles.miniIconEmerald}>
-              <MaterialCommunityIcons
-                name="layers-outline"
-                size={15}
-                color="#135D43"
-              />
-            </View>
-          </View>
-          <View>
-            <Text style={styles.miniMetricValue}>{lahanList.length} Petak</Text>
-            <Text style={styles.miniMetricSubEmerald} numberOfLines={1}>
-              1.8 Ha Total
-            </Text>
-          </View>
-        </TouchableOpacity>
-
-        {/* Card 2: Tugas Hari Ini */}
-        <TouchableOpacity
-          style={[styles.miniMetricCard, styles.miniMetricAmber]}
-          onPress={() => router.push('/(tabs)/jadwal')}
-          activeOpacity={0.85}
-        >
-          <View style={styles.miniMetricTop}>
-            <Text style={styles.miniMetricLabel}>Tugas Hari{'\n'}Ini</Text>
-            <View style={styles.miniIconAmber}>
-              <MaterialCommunityIcons
-                name="check-circle-outline"
-                size={15}
-                color="#B45309"
-              />
-            </View>
-          </View>
-          <View>
-            <Text style={styles.miniMetricValue}>
-              {tugasBelumSelesai} Tersisa
-            </Text>
-            <Text style={styles.miniMetricSubAmber} numberOfLines={1}>
-              {tugasSelesai} dari {jadwalHariIni.length} selesai
-            </Text>
-          </View>
-        </TouchableOpacity>
-
-        {/* Card 3: Kas Usaha */}
-        <TouchableOpacity
-          style={[styles.miniMetricCard, styles.miniMetricTeal]}
-          onPress={() => router.push('/(tabs)/panen')}
-          activeOpacity={0.85}
-        >
-          <View style={styles.miniMetricTop}>
-            <Text style={styles.miniMetricLabel}>Kas{'\n'}Usaha</Text>
-            <View style={styles.miniIconTeal}>
-              <MaterialCommunityIcons
-                name="wallet-outline"
-                size={15}
-                color="#0F766E"
-              />
-            </View>
-          </View>
-          <View>
-            <Text style={styles.miniMetricValueCompact} numberOfLines={1}>
-              {formatCompactRupiah(kasUsaha)}
-            </Text>
-            <Text style={styles.miniMetricSubTeal} numberOfLines={1}>
-              {kasUsaha >= 0 ? '+Surplus sehat' : 'Defisit kas'}
-            </Text>
-          </View>
-        </TouchableOpacity>
-      </View>
-
-      {/* 4. Sorotan Petak Utama (Featured Plot Card) */}
-      {featuredLahan && (
-        <View style={styles.sectionBlock}>
-          <View style={styles.sectionHeaderRow}>
-            <View style={styles.sectionHeaderLeft}>
-              <Text style={styles.sectionTitle}>Sorotan Petak Utama</Text>
-              <View style={styles.sectionDot} />
-            </View>
+          {searchQuery.length > 0 && (
             <TouchableOpacity
-              style={styles.sectionLinkBtn}
-              onPress={() => router.push('/(tabs)/lahan')}
+              onPress={() => setSearchQuery('')}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityLabel="Hapus pencarian"
             >
-              <Text style={styles.sectionLinkText}>
-                Kelola ({lahanList.length})
-              </Text>
               <MaterialCommunityIcons
-                name="arrow-right"
-                size={14}
-                color="#135D43"
+                name="close-circle"
+                size={18}
+                color={ThemeColors.textMuted}
               />
             </TouchableOpacity>
-          </View>
+          )}
+        </View>
 
-          <View style={styles.featuredPlotCard}>
-            <View style={styles.featuredTopRow}>
-              <View style={styles.featuredTitleCol}>
-                <View style={styles.featuredNameRow}>
-                  <Text style={styles.featuredPlotName} numberOfLines={1}>
-                    {featuredLahan.nama}
-                  </Text>
-                  <MaterialCommunityIcons
-                    name="check-decagram"
-                    size={17}
-                    color="#059669"
-                  />
-                </View>
-                <Text style={styles.featuredCropMeta}>
-                  {featuredLahan.tanaman} • Tanam {featuredLahan.tanggalTanam}
-                </Text>
-              </View>
+        <TouchableOpacity
+          style={[
+            styles.filterCircleBtn,
+            cropFilter !== 'Semua' && styles.filterCircleBtnActive,
+          ]}
+          onPress={handleCycleFilter}
+          activeOpacity={0.8}
+          accessibilityRole="button"
+          accessibilityLabel={`Filter komoditas: ${cropFilter}`}
+        >
+          <MaterialCommunityIcons
+            name="tune-variant"
+            size={20}
+            color={
+              cropFilter !== 'Semua' ? ThemeColors.onPrimary : ThemeColors.text
+            }
+          />
+        </TouchableOpacity>
+      </View>
 
-              <View style={styles.vegetatifBadge}>
-                <View style={styles.vegetatifDot} />
-                <Text style={styles.vegetatifText}>Vegetatif</Text>
-              </View>
-            </View>
+      {/* Horizontal Commodity Filter Chips */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.chipsScrollContent}
+      >
+        {CROP_FILTERS.map((chip) => {
+          const active = cropFilter === chip;
+          return (
+            <TouchableOpacity
+              key={chip}
+              style={[styles.filterChip, active && styles.filterChipActive]}
+              onPress={() => setCropFilter(chip)}
+              activeOpacity={0.8}
+            >
+              <Text
+                style={[
+                  styles.filterChipText,
+                  active && styles.filterChipTextActive,
+                ]}
+              >
+                {chip}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </ScrollView>
 
-            <View style={styles.hstProgressBox}>
-              <View style={styles.hstTopRow}>
-                <Text style={styles.hstLabel}>Progres Masa Tanam</Text>
-                <Text style={styles.hstValue}>
-                  Hari ke-{hstDays} / {totalCycleDays} HST ({hstPercent}%)
-                </Text>
-              </View>
-              <View style={styles.hstTrack}>
-                <View
-                  style={[styles.hstFill, { width: `${hstPercent}%` }]}
-                />
-              </View>
-              <View style={styles.hstBottomRow}>
-                <View style={styles.hstEstLeft}>
-                  <MaterialCommunityIcons
-                    name="calendar-clock"
-                    size={14}
-                    color="#006C49"
-                  />
-                  <Text style={styles.hstEstText}>Est. Panen: 28 Nov 2026</Text>
-                </View>
-                <View style={styles.hstRemainingBadge}>
-                  <Text style={styles.hstRemainingText}>
-                    Tersisa {sisaHari} hari
-                  </Text>
-                </View>
-              </View>
-            </View>
+      {/* 3. Hero Financial Card (LinearGradient #143324 -> #1B6B43 -> #238253) */}
+      <LinearGradient
+        colors={[
+          ThemeColors.primaryDark,
+          ThemeColors.primary,
+          ThemeColors.primaryLight,
+        ]}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={styles.heroCard}
+      >
+        <View style={styles.heroTopRow}>
+          <Text style={styles.heroLabel}>Estimasi Kas Bersih</Text>
+          <View
+            style={[
+              styles.heroStatusPill,
+              kasUsaha < 0 && styles.heroStatusPillLoss,
+            ]}
+          >
+            <Text style={styles.heroStatusText}>
+              {kasUsaha >= 0 ? 'Surplus' : 'Defisit'}
+            </Text>
           </View>
         </View>
-      )}
 
-      {/* 5. Jadwal Perawatan Hari Ini */}
-      <View style={styles.sectionBlock}>
-        <View style={styles.sectionHeaderRow}>
-          <View style={styles.sectionHeaderLeft}>
-            <Text style={styles.sectionTitle}>Jadwal Perawatan Hari Ini</Text>
-            <View style={styles.countCircleBadge}>
-              <Text style={styles.countCircleText}>
-                {jadwalHariIni.length}
-              </Text>
-            </View>
-          </View>
+        <Text
+          style={styles.heroCashValue}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+        >
+          {formatRupiah(kasUsaha)}
+        </Text>
+
+        <View style={styles.heroMetricsRow}>
           <TouchableOpacity
-            style={styles.sectionLinkBtn}
-            onPress={() => router.push('/(tabs)/jadwal')}
+            style={styles.heroMetricItem}
+            onPress={() => router.push('/(tabs)/lahan')}
+            activeOpacity={0.8}
           >
-            <Text style={styles.sectionLinkText}>Kalender</Text>
-            <MaterialCommunityIcons
-              name="chevron-right"
-              size={16}
-              color="#135D43"
-            />
+            <Text style={styles.heroMetricLabel}>Lahan Aktif</Text>
+            <Text style={styles.heroMetricValue}>
+              {lahanList.length} Petak
+            </Text>
+          </TouchableOpacity>
+
+          <View style={styles.heroMetricDivider} />
+
+          <TouchableOpacity
+            style={styles.heroMetricItem}
+            onPress={() => router.push('/(tabs)/jadwal')}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.heroMetricLabel}>Tugas Hari Ini</Text>
+            <Text style={styles.heroMetricValue}>
+              {tugasBelumSelesai > 0
+                ? `${tugasBelumSelesai} Tersisa`
+                : jadwalHariIni.length > 0
+                  ? 'Semua Selesai'
+                  : '0 Agenda'}
+            </Text>
           </TouchableOpacity>
         </View>
 
-        {jadwalHariIni.length === 0 ? (
+        <TouchableOpacity
+          style={styles.heroCtaButton}
+          onPress={() => router.push('/(tabs)/panen')}
+          activeOpacity={0.88}
+          accessibilityRole="button"
+          accessibilityLabel="Catat Panen"
+        >
+          <MaterialCommunityIcons
+            name="sprout"
+            size={18}
+            color={ThemeColors.primary}
+          />
+          <Text style={styles.heroCtaText}>Catat Panen</Text>
+        </TouchableOpacity>
+      </LinearGradient>
+
+      {/* 4. Seksi Lahan Utama */}
+      <View style={styles.sectionBlock}>
+        <View style={styles.sectionHeaderRow}>
+          <Text style={styles.sectionTitle}>Lahan Utama</Text>
+          <TouchableOpacity
+            onPress={() => router.push('/(tabs)/lahan')}
+            activeOpacity={0.7}
+          >
+            <Text style={styles.sectionLinkText}>
+              Lihat semua ({lahanList.length})
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {featuredLahan ? (
+          <TouchableOpacity
+            style={styles.featuredPlotCard}
+            onPress={() => router.push(`/lahan/${featuredLahan.id}` as Href)}
+            activeOpacity={0.85}
+            accessibilityRole="button"
+            accessibilityLabel={`Buka detail lahan utama ${featuredLahan.nama}`}
+          >
+            <View style={styles.featuredTopRow}>
+              <View style={styles.featuredTitleCol}>
+                <Text style={styles.featuredPlotName} numberOfLines={1}>
+                  {featuredLahan.nama}
+                </Text>
+                <Text style={styles.featuredCropMeta} numberOfLines={1}>
+                  {featuredLahan.tanaman} • {featuredLahan.luas}
+                </Text>
+              </View>
+
+              <View style={styles.hstBadge}>
+                <Text style={styles.hstBadgeText}>Hari ke-{hstDays}</Text>
+              </View>
+            </View>
+
+            <View style={styles.hstTrack}>
+              <View style={[styles.hstFill, { width: `${hstPercent}%` }]} />
+            </View>
+
+            <View style={styles.hstBottomRow}>
+              <Text style={styles.hstCaption}>
+                {sisaHari} hari menuju panen
+              </Text>
+              <Text style={styles.hstPercentText}>{hstPercent}%</Text>
+            </View>
+          </TouchableOpacity>
+        ) : (
           <View style={styles.whiteCard}>
             <EmptyState
-              iconName="calendar-check"
-              title="Tidak Ada Jadwal Hari Ini"
-              description="Semua agenda perawatan tanaman untuk hari ini telah selesai."
+              iconName="sprout-outline"
+              title="Belum ada petak lahan"
+              description="Tambahkan lahan pertama Anda pada tab Lahan untuk memantau siklus tanam."
+            />
+          </View>
+        )}
+      </View>
+
+      {/* 5. Seksi Agenda Hari Ini */}
+      <View style={styles.sectionBlock}>
+        <View style={styles.sectionHeaderRow}>
+          <Text style={styles.sectionTitle}>Agenda Hari Ini</Text>
+          <TouchableOpacity
+            onPress={() => router.push('/(tabs)/jadwal')}
+            activeOpacity={0.7}
+          >
+            <Text style={styles.sectionLinkText}>
+              {tugasSelesai}/{jadwalHariIni.length} tuntas
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {filteredJadwalHariIni.length === 0 ? (
+          <View style={styles.whiteCard}>
+            <EmptyState
+              iconName="calendar-check-outline"
+              title="Belum ada agenda hari ini"
+              description="Tambahkan jadwal perawatan di tab Jadwal bila diperlukan."
             />
           </View>
         ) : (
-          <View style={styles.taskStack}>
-            {jadwalHariIni.map((jadwal) => {
-              const lahan = lahanList.find((l) => l.id === jadwal.idLahan);
+          <View style={styles.taskCardList}>
+            {filteredJadwalHariIni.map((jadwal, idx) => {
+              const lahanName =
+                lahanNameMap.get(jadwal.idLahan) || 'Petak Lahan';
+              const isLast = idx === filteredJadwalHariIni.length - 1;
               return (
-                <View
+                <TouchableOpacity
                   key={jadwal.id}
-                  style={[
-                    styles.taskRowCard,
-                    jadwal.selesai
-                      ? styles.taskRowDoneBorder
-                      : styles.taskRowPendingBorder,
-                  ]}
+                  style={[styles.taskRow, !isLast && styles.taskRowBorder]}
+                  onPress={() => toggleJadwalSelesai(jadwal.id)}
+                  activeOpacity={0.75}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Tandai tugas ${jadwal.kegiatan}`}
                 >
-                  <TouchableOpacity
+                  <View
                     style={[
                       styles.taskCheckCircle,
-                      jadwal.selesai
-                        ? styles.taskCheckCircleDone
-                        : styles.taskCheckCirclePending,
+                      jadwal.selesai && styles.taskCheckCircleDone,
                     ]}
-                    onPress={() => toggleJadwalSelesai(jadwal.id)}
-                    activeOpacity={0.8}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Tandai tugas ${jadwal.kegiatan}`}
                   >
-                    <MaterialCommunityIcons
-                      name={
-                        jadwal.selesai
-                          ? 'check'
-                          : 'checkbox-blank-circle-outline'
-                      }
-                      size={18}
-                      color={jadwal.selesai ? '#006C49' : '#B45309'}
-                    />
-                  </TouchableOpacity>
+                    {jadwal.selesai && (
+                      <MaterialCommunityIcons
+                        name="check"
+                        size={13}
+                        color="#FFFFFF"
+                      />
+                    )}
+                  </View>
 
                   <View style={styles.taskTextCol}>
                     <Text
@@ -502,38 +606,24 @@ export default function BerandaScreen() {
                       {jadwal.kegiatan}
                     </Text>
                     <Text style={styles.taskItemSub} numberOfLines={1}>
-                      {jadwal.waktu} WIB • {lahan?.nama || 'Petak Lahan'}
+                      {lahanName}
                     </Text>
                   </View>
 
-                  {jadwal.selesai ? (
-                    <View style={styles.taskDonePill}>
-                      <Text style={styles.taskDonePillText}>Selesai</Text>
-                    </View>
-                  ) : (
-                    <View style={styles.taskPendingRight}>
-                      <View style={styles.taskTimePillRed}>
-                        <Text style={styles.taskTimePillRedText}>
-                          {jadwal.waktu} WIB
-                        </Text>
-                      </View>
-                      <View style={styles.taskBellMini}>
-                        <MaterialCommunityIcons
-                          name="bell-ring-outline"
-                          size={15}
-                          color={ThemeColors.textSecondary}
-                        />
-                      </View>
-                    </View>
-                  )}
-                </View>
+                  <Text
+                    style={[
+                      styles.taskTimeText,
+                      jadwal.selesai && styles.taskTimeTextDone,
+                    ]}
+                  >
+                    {jadwal.waktu} WIB
+                  </Text>
+                </TouchableOpacity>
               );
             })}
           </View>
         )}
       </View>
-
-      <View style={{ height: 24 }} />
     </ScrollView>
   );
 }
@@ -547,10 +637,10 @@ const styles = StyleSheet.create({
     padding: Spacing.xl,
   },
   loadingText: {
-    marginTop: Spacing.md,
-    fontSize: 14,
+    marginTop: 12,
+    fontSize: 13.5,
+    fontFamily: FontFamilies.bodyMedium,
     color: ThemeColors.textSecondary,
-    fontWeight: '600',
   },
   container: {
     flex: 1,
@@ -558,481 +648,381 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingHorizontal: Spacing.margin,
-    paddingTop: 18,
-    paddingBottom: 28,
+    gap: 18,
   },
-  greetingSection: {
-    marginBottom: 14,
-  },
-  greetingTopRow: {
+  // Compact Header
+  headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 6,
+    gap: 12,
   },
-  greetingTextCol: {
-    flex: 1,
-  },
-  dashboardPill: {
+  headerLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    alignSelf: 'flex-start',
-    backgroundColor: '#D1FAE5',
-    borderWidth: 1,
-    borderColor: '#A7F3D0',
-    paddingHorizontal: 10,
-    paddingVertical: 3,
-    borderRadius: Radius.full,
-    gap: 5,
-    marginBottom: 6,
+    gap: 12,
+    flex: 1,
   },
-  dashboardPillDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#006C49',
-  },
-  dashboardPillText: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: '#135D43',
-    letterSpacing: 0.5,
-  },
-  greetingTitle: {
-    fontSize: 22,
-    fontWeight: '700',
-    color: ThemeColors.text,
-    letterSpacing: -0.4,
-  },
-  waveIconBox: {
+  avatarCircle: {
     width: 44,
     height: 44,
-    borderRadius: 16,
-    backgroundColor: '#135D43',
+    borderRadius: Radius.full,
+    backgroundColor: ThemeColors.surfaceSage,
     alignItems: 'center',
     justifyContent: 'center',
-    ...Shadows.button,
   },
-  greetingMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginBottom: 6,
+  avatarText: {
+    fontSize: 15,
+    fontFamily: FontFamilies.displayBold,
+    fontWeight: '700',
+    color: ThemeColors.primary,
   },
-  weatherMiniBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#ECFDF5',
+  greetingCol: {
+    flex: 1,
+  },
+  weatherGreetingText: {
+    fontSize: 12,
+    fontFamily: FontFamilies.bodyRegular,
+    color: ThemeColors.textSecondary,
+    lineHeight: 16,
+  },
+  userNameText: {
+    fontSize: 18,
+    fontFamily: FontFamilies.displayBold,
+    fontWeight: '700',
+    color: ThemeColors.text,
+    lineHeight: 24,
+    letterSpacing: -0.2,
+  },
+  bellButton: {
+    width: 42,
+    height: 42,
+    borderRadius: Radius.full,
+    backgroundColor: ThemeColors.surface,
     borderWidth: 1,
-    borderColor: '#A7F3D0',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
+    borderColor: ThemeColors.outline,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  bellDot: {
+    position: 'absolute',
+    top: 10,
+    right: 11,
+    width: 7,
+    height: 7,
+    borderRadius: Radius.full,
+    backgroundColor: ThemeColors.primary,
+  },
+  // Search & Filter
+  searchFilterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  searchPill: {
+    flex: 1,
+    height: 46,
+    borderRadius: Radius.full,
+    backgroundColor: ThemeColors.surface,
+    borderWidth: 1,
+    borderColor: ThemeColors.outline,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    gap: 8,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 14,
+    fontFamily: FontFamilies.bodyRegular,
+    color: ThemeColors.text,
+    paddingVertical: 0,
+  },
+  filterCircleBtn: {
+    width: 46,
+    height: 46,
+    borderRadius: Radius.full,
+    backgroundColor: ThemeColors.surface,
+    borderWidth: 1,
+    borderColor: ThemeColors.outline,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  filterCircleBtnActive: {
+    backgroundColor: ThemeColors.primary,
+    borderColor: ThemeColors.primary,
+  },
+  chipsScrollContent: {
+    gap: 8,
+    paddingRight: 4,
+  },
+  filterChip: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: Radius.full,
+    backgroundColor: ThemeColors.surface,
+    borderWidth: 1,
+    borderColor: ThemeColors.outline,
+  },
+  filterChipActive: {
+    backgroundColor: ThemeColors.primary,
+    borderColor: ThemeColors.primary,
+  },
+  filterChipText: {
+    fontSize: 12,
+    fontFamily: FontFamilies.bodySemiBold,
+    fontWeight: '600',
+    color: ThemeColors.textSecondary,
+  },
+  filterChipTextActive: {
+    color: ThemeColors.onPrimary,
+  },
+  // Hero Financial Card
+  heroCard: {
+    borderRadius: Radius.hero,
+    padding: 20,
+    gap: 14,
+    ...Shadows.hero,
+  },
+  heroTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  heroLabel: {
+    fontSize: 13,
+    fontFamily: FontFamilies.bodyMedium,
+    color: 'rgba(255, 255, 255, 0.82)',
+  },
+  heroStatusPill: {
+    backgroundColor: 'rgba(255, 255, 255, 0.18)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
     borderRadius: Radius.full,
   },
-  weatherMiniText: {
-    fontSize: 11.5,
+  heroStatusPillLoss: {
+    backgroundColor: 'rgba(220, 38, 38, 0.35)',
+  },
+  heroStatusText: {
+    fontSize: 11,
+    fontFamily: FontFamilies.bodySemiBold,
     fontWeight: '600',
-    color: '#065F46',
-  },
-  dateWeatherInlineRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 6,
-    marginBottom: 14,
-  },
-  greetingDateText: {
-    fontSize: 12.5,
-    color: ThemeColors.textSecondary,
-    marginTop: 2,
-  },
-  quickActionsRow: {
-    flexDirection: 'row',
-    gap: 10,
-    marginBottom: 14,
-  },
-  actionBtnOutline: {
-    flex: 1,
-    height: 48,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  actionBtnOutlineText: {
-    fontSize: 13.5,
-    fontWeight: '700',
-    color: '#0F172A',
-  },
-  actionBtnSolid: {
-    flex: 1,
-    height: 48,
-    backgroundColor: '#006C49',
-    borderRadius: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  actionBtnSolidText: {
-    fontSize: 13.5,
-    fontWeight: '700',
     color: '#FFFFFF',
   },
-  threeMetricsRow: {
-    flexDirection: 'row',
-    gap: 9,
-    marginBottom: 16,
+  heroCashValue: {
+    fontSize: 32,
+    fontFamily: FontFamilies.displayBold,
+    fontWeight: '700',
+    lineHeight: 38,
+    letterSpacing: -0.5,
+    color: '#FFFFFF',
+    fontVariant: ['tabular-nums'],
   },
-  miniMetricCard: {
+  heroMetricsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    borderRadius: Radius.lg,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+  },
+  heroMetricItem: {
     flex: 1,
+    gap: 2,
+  },
+  heroMetricDivider: {
+    width: 1,
+    height: 28,
+    backgroundColor: 'rgba(255, 255, 255, 0.18)',
+    marginHorizontal: 12,
+  },
+  heroMetricLabel: {
+    fontSize: 11,
+    fontFamily: FontFamilies.bodyRegular,
+    color: 'rgba(255, 255, 255, 0.75)',
+  },
+  heroMetricValue: {
+    fontSize: 14,
+    fontFamily: FontFamilies.displayBold,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    fontVariant: ['tabular-nums'],
+  },
+  heroCtaButton: {
+    height: 44,
+    borderRadius: Radius.full,
     backgroundColor: '#FFFFFF',
-    borderRadius: 12,
-    padding: 11,
-    borderWidth: 1,
-    borderLeftWidth: 3,
-    borderColor: '#E2E8F0',
-    justifyContent: 'space-between',
-    minHeight: 96,
-  },
-  miniMetricEmerald: {
-    borderLeftColor: '#059669',
-  },
-  miniMetricAmber: {
-    borderLeftColor: '#F59E0B',
-  },
-  miniMetricTeal: {
-    borderLeftColor: '#0D9488',
-  },
-  miniMetricTop: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    marginBottom: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
   },
-  miniMetricLabel: {
-    fontSize: 10.5,
+  heroCtaText: {
+    fontSize: 14,
+    fontFamily: FontFamilies.bodySemiBold,
     fontWeight: '600',
-    color: ThemeColors.textSecondary,
-    lineHeight: 14,
-    flex: 1,
-    marginRight: 4,
+    color: ThemeColors.primary,
   },
-  miniIconEmerald: {
-    width: 24,
-    height: 24,
-    borderRadius: 6,
-    backgroundColor: '#D1FAE5',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  miniIconAmber: {
-    width: 24,
-    height: 24,
-    borderRadius: 6,
-    backgroundColor: '#FEF3C7',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  miniIconTeal: {
-    width: 24,
-    height: 24,
-    borderRadius: 6,
-    backgroundColor: '#CCFBF1',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  miniMetricValue: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: ThemeColors.text,
-  },
-  miniMetricValueCompact: {
-    fontSize: 13.5,
-    fontWeight: '700',
-    color: ThemeColors.text,
-  },
-  miniMetricSubEmerald: {
-    fontSize: 10.5,
-    fontWeight: '700',
-    color: '#006C49',
-    marginTop: 2,
-  },
-  miniMetricSubAmber: {
-    fontSize: 10.5,
-    fontWeight: '600',
-    color: '#92400E',
-    marginTop: 2,
-  },
-  miniMetricSubTeal: {
-    fontSize: 10.5,
-    fontWeight: '700',
-    color: '#00714D',
-    marginTop: 2,
-  },
+  // Sections
   sectionBlock: {
-    marginBottom: 16,
+    gap: 10,
   },
   sectionHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 10,
-  },
-  sectionHeaderLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
   },
   sectionTitle: {
-    fontSize: 16,
+    fontSize: 18,
+    fontFamily: FontFamilies.displayBold,
     fontWeight: '700',
     color: ThemeColors.text,
-  },
-  sectionDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-    backgroundColor: '#006C49',
-  },
-  sectionLinkBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
+    letterSpacing: -0.2,
   },
   sectionLinkText: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    color: '#135D43',
+    fontSize: 12,
+    fontFamily: FontFamilies.bodySemiBold,
+    fontWeight: '600',
+    color: ThemeColors.primary,
   },
+  // Featured Plot Card
   featuredPlotCard: {
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 16,
-    padding: 15,
+    backgroundColor: ThemeColors.surface,
+    borderRadius: Radius.card,
+    padding: 16,
+    gap: 12,
+    ...Shadows.card,
   },
   featuredTopRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
-    gap: 8,
-    marginBottom: 12,
+    gap: 10,
   },
   featuredTitleCol: {
     flex: 1,
-  },
-  featuredNameRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
+    gap: 2,
   },
   featuredPlotName: {
-    fontSize: 15,
+    fontSize: 16,
+    fontFamily: FontFamilies.displayBold,
     fontWeight: '700',
     color: ThemeColors.text,
   },
   featuredCropMeta: {
-    fontSize: 12,
+    fontSize: 13,
+    fontFamily: FontFamilies.bodyRegular,
     color: ThemeColors.textSecondary,
-    marginTop: 2,
+    fontVariant: ['tabular-nums'],
   },
-  vegetatifBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#ABF1CF',
-    borderWidth: 1,
-    borderColor: '#6EE7B7',
-    paddingHorizontal: 9,
-    paddingVertical: 3,
+  hstBadge: {
+    backgroundColor: ThemeColors.surfaceSage,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
     borderRadius: Radius.full,
-    gap: 5,
   },
-  vegetatifDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#059669',
-  },
-  vegetatifText: {
-    fontSize: 10.5,
-    fontWeight: '700',
-    color: '#005139',
-  },
-  hstProgressBox: {
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
-    borderColor: '#D1FAE5',
-    borderRadius: 12,
-    padding: 11,
-    marginBottom: 10,
-  },
-  hstTopRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 6,
-  },
-  hstLabel: {
+  hstBadgeText: {
     fontSize: 11,
+    fontFamily: FontFamilies.bodySemiBold,
     fontWeight: '600',
-    color: ThemeColors.textSecondary,
-  },
-  hstValue: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#135D43',
+    color: ThemeColors.primary,
+    fontVariant: ['tabular-nums'],
   },
   hstTrack: {
-    height: 8,
-    backgroundColor: '#D1FAE5',
+    height: 7,
+    backgroundColor: ThemeColors.surfaceSage,
     borderRadius: Radius.full,
     overflow: 'hidden',
   },
   hstFill: {
     height: '100%',
-    backgroundColor: '#135D43',
+    backgroundColor: ThemeColors.primary,
     borderRadius: Radius.full,
   },
   hstBottomRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginTop: 8,
-    paddingTop: 6,
-    borderTopWidth: 1,
-    borderTopColor: '#ECFDF5',
   },
-  hstEstLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  hstEstText: {
-    fontSize: 11,
+  hstCaption: {
+    fontSize: 12,
+    fontFamily: FontFamilies.bodyRegular,
     color: ThemeColors.textSecondary,
-    fontWeight: '500',
   },
-  hstRemainingBadge: {
-    backgroundColor: '#ECFDF5',
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 6,
+  hstPercentText: {
+    fontSize: 12,
+    fontFamily: FontFamilies.bodySemiBold,
+    fontWeight: '600',
+    color: ThemeColors.primary,
+    fontVariant: ['tabular-nums'],
   },
-  hstRemainingText: {
-    fontSize: 10.5,
-    fontWeight: '700',
-    color: ThemeColors.text,
-  },
-  countCircleBadge: {
-    backgroundColor: '#D1FAE5',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: Radius.full,
-  },
-  countCircleText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#006C49',
-  },
+  // Tasks
   whiteCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 14,
+    backgroundColor: ThemeColors.surface,
+    borderRadius: Radius.lg,
     padding: 16,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
+    ...Shadows.card,
   },
-  taskStack: {
-    gap: 9,
+  taskCardList: {
+    backgroundColor: ThemeColors.surface,
+    borderRadius: Radius.lg,
+    overflow: 'hidden',
+    ...Shadows.card,
   },
-  taskRowCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
+  taskRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 11,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    gap: 12,
   },
-  taskRowDoneBorder: {
-    borderColor: '#D1FAE5',
-    opacity: 0.92,
-  },
-  taskRowPendingBorder: {
-    borderColor: '#FDE68A',
+  taskRowBorder: {
+    borderBottomWidth: 1,
+    borderBottomColor: ThemeColors.outline,
   },
   taskCheckCircle: {
-    width: 32,
-    height: 32,
+    width: 22,
+    height: 22,
     borderRadius: Radius.full,
+    borderWidth: 1.5,
+    borderColor: ThemeColors.outlineStrong,
     alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: '#FFFFFF',
   },
   taskCheckCircleDone: {
-    backgroundColor: '#ABF1CF',
-  },
-  taskCheckCirclePending: {
-    backgroundColor: '#FFFBEB',
-    borderWidth: 1,
-    borderColor: '#FDE68A',
+    backgroundColor: ThemeColors.primary,
+    borderColor: ThemeColors.primary,
   },
   taskTextCol: {
     flex: 1,
+    gap: 2,
   },
   taskItemTitle: {
-    fontSize: 13,
-    fontWeight: '700',
+    fontSize: 14,
+    fontFamily: FontFamilies.displaySemiBold,
+    fontWeight: '600',
     color: ThemeColors.text,
   },
   taskItemTitleDone: {
     textDecorationLine: 'line-through',
-    fontWeight: '600',
+    color: ThemeColors.textMuted,
   },
   taskItemSub: {
-    fontSize: 11.5,
+    fontSize: 12,
+    fontFamily: FontFamilies.bodyRegular,
     color: ThemeColors.textSecondary,
-    marginTop: 2,
   },
-  taskDonePill: {
-    backgroundColor: '#D1FAE5',
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: Radius.full,
+  taskTimeText: {
+    fontSize: 12,
+    fontFamily: FontFamilies.bodySemiBold,
+    fontWeight: '600',
+    color: ThemeColors.textSecondary,
+    fontVariant: ['tabular-nums'],
   },
-  taskDonePillText: {
-    fontSize: 10.5,
-    fontWeight: '700',
-    color: '#006C49',
-  },
-  taskPendingRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  taskTimePillRed: {
-    backgroundColor: '#FEE2E2',
-    borderWidth: 1,
-    borderColor: '#FECACA',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: Radius.full,
-  },
-  taskTimePillRedText: {
-    fontSize: 10.5,
-    fontWeight: '700',
-    color: '#B91C1C',
-  },
-  taskBellMini: {
-    width: 28,
-    height: 28,
-    borderRadius: 8,
-    backgroundColor: ThemeColors.surfaceContainer,
-    alignItems: 'center',
-    justifyContent: 'center',
+  taskTimeTextDone: {
+    color: ThemeColors.textMuted,
   },
 });

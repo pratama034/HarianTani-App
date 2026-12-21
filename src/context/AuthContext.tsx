@@ -1,4 +1,13 @@
-import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
+import React, {
+  createContext,
+  useContext,
+  useState,
+  useEffect,
+  useRef,
+  useCallback,
+  useMemo,
+  ReactNode,
+} from 'react';
 import { Platform } from 'react-native';
 import {
   AuthSession,
@@ -147,7 +156,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
    * Mengirim kredensial ke server, menerima JWT Access Token, menyimpannya di SecureStore,
    * dan menyematkan token ke network request interceptor.
    */
-  const login = async (email: string, password: string): Promise<{ success: boolean; error?: string }> => {
+  const login = useCallback(async (email: string, password: string): Promise<{ success: boolean; error?: string }> => {
     const trimmedEmail = email.trim().toLowerCase();
 
     // 1. Jalur Utama: REST API Token-based Authentication (Cloud Supabase Auth)
@@ -220,12 +229,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     } catch {
       return { success: false, error: 'Terjadi kesalahan sistem saat proses login.' };
     }
-  };
+  }, []);
 
   /**
    * Registrasi akun baru (Task 01 - Slide 10)
    */
-  const register = async (
+  const register = useCallback(async (
     name: string,
     email: string,
     password: string
@@ -257,12 +266,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     } catch {
       return { success: false, error: 'Terjadi kesalahan sistem saat pendaftaran.' };
     }
-  };
+  }, []);
 
   /**
    * Memperbarui nama tampilan profil pengguna pada state sesi aktif & AuthStorage (Week 12).
    */
-  const updateProfileName = async (
+  const updateProfileName = useCallback(async (
     newName: string
   ): Promise<{ success: boolean; error?: string }> => {
     const trimmedName = newName.trim();
@@ -300,15 +309,17 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         error: 'Terjadi kesalahan saat memperbarui nama profil.',
       };
     }
-  };
+  }, [session]);
 
   /**
    * Logout dan pembersihan session (Task 03 - Slide 12)
    * Menghapus token dari SecureStore, server, memori API, dan membersihkan AsyncStorage secara menyeluruh.
    */
-  const logout = async (): Promise<{ success: boolean; error?: string }> => {
+  const sessionToken = session?.token;
+
+  const logout = useCallback(async (): Promise<{ success: boolean; error?: string }> => {
     try {
-      const currentToken = session?.token;
+      const currentToken = sessionToken;
       if (isSupabaseConfigured() && currentToken) {
         await apiLogout(currentToken);
       }
@@ -326,28 +337,40 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       setSession(null);
       return { success: true };
     }
-  };
+  }, [sessionToken]);
 
   /**
    * Membersihkan seluruh data cache lokal dan token memori
    */
-  const clearCache = async (): Promise<void> => {
+  const clearCache = useCallback(async (): Promise<void> => {
     clearApiCache();
     await clearStorageCache();
-  };
+  }, []);
 
-  const value: AuthContextType = {
-    isLoading,
-    isAuthenticated: !!session,
-    session,
-    user: session ? session.user : null,
-    isSecureHardwareAvailable,
-    login,
-    register,
-    updateProfileName,
-    logout,
-    clearCache,
-  };
+  const value = useMemo<AuthContextType>(
+    () => ({
+      isLoading,
+      isAuthenticated: !!session,
+      session,
+      user: session ? session.user : null,
+      isSecureHardwareAvailable,
+      login,
+      register,
+      updateProfileName,
+      logout,
+      clearCache,
+    }),
+    [
+      isLoading,
+      session,
+      isSecureHardwareAvailable,
+      login,
+      register,
+      updateProfileName,
+      logout,
+      clearCache,
+    ]
+  );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };

@@ -7,6 +7,7 @@ import {
   type EventSubscription as Subscription,
 } from 'react-native';
 import { Accelerometer } from 'expo-sensors';
+import { releaseResource, trackResource } from '../utils/perfRegistry';
 
 export interface SensorData {
   x: number;
@@ -24,6 +25,12 @@ export interface UseAccelerometerOptions {
   onShake?: () => void;
   /** Interval pembacaan sensor dalam milidetik (Default sesuai spesifikasi: 100ms) */
   updateIntervalMs?: number;
+  /**
+   * Mode headless (Week 13 - Rendering Optimization):
+   * Jika true, pembacaan koordinat X/Y/Z disimpan di useRef tanpa memicu setState setiap 100ms.
+   * Mencegah re-render 10x/detik pada layar yang hanya membutuhkan deteksi goncangan (Beranda).
+   */
+  headless?: boolean;
 }
 
 /** Konstanta Ambang Batas (Threshold) sesuai Spesifikasi Teknis Week 7 */
@@ -34,73 +41,115 @@ export const COOLDOWN_MS = 1000; // 1 detik jeda antar deteksi goncangan (thrott
 export const SHAKE_RESET_MS = 2500; // Auto-reset indikator goncangan setelah 2.5 detik
 
 export const useAccelerometer = (options?: UseAccelerometerOptions) => {
+  const headless = options?.headless ?? false;
   const [data, setData] = useState<SensorData>({ x: 0, y: 0, z: 0 });
-  const [subscription, setSubscription] = useState<Subscription | null>(null);
+  const [isListening, setIsListening] = useState<boolean>(false);
   const [isHardwareAvailable, setIsHardwareAvailable] = useState<boolean>(true);
   const [shakeDetected, setShakeDetected] = useState<boolean>(false);
   const [shakeCount, setShakeCount] = useState<number>(0);
   const [lastShakeTimestamp, setLastShakeTimestamp] = useState<string | null>(null);
 
+  const latestDataRef = useRef<SensorData>({ x: 0, y: 0, z: 0 });
   const lastShakeTime = useRef<number>(0);
   const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const resetTimerResourceRef = useRef<string | null>(null);
+  const simulateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const simulateTimerResourceRef = useRef<string | null>(null);
   const onShakeRef = useRef<(() => void) | undefined>(options?.onShake);
+  const headlessRef = useRef<boolean>(headless);
   const intervalRef = useRef<number>(
     options?.updateIntervalMs ?? SENSOR_UPDATE_INTERVAL_MS
   );
+  const subRef = useRef<Subscription | null>(null);
+  const sensorResourceRef = useRef<string | null>(null);
 
   useEffect(() => {
     onShakeRef.current = options?.onShake;
   }, [options?.onShake]);
 
   useEffect(() => {
+    headlessRef.current = headless;
+  }, [headless]);
+
+  useEffect(() => {
     intervalRef.current =
       options?.updateIntervalMs ?? SENSOR_UPDATE_INTERVAL_MS;
   }, [options?.updateIntervalMs]);
+
+  const clearResetTimer = useCallback(() => {
+    if (resetTimerRef.current) {
+      clearTimeout(resetTimerRef.current);
+      resetTimerRef.current = null;
+    }
+    if (resetTimerResourceRef.current) {
+      releaseResource('timer', resetTimerResourceRef.current);
+      resetTimerResourceRef.current = null;
+    }
+  }, []);
+
+  const clearSimulateTimer = useCallback(() => {
+    if (simulateTimerRef.current) {
+      clearTimeout(simulateTimerRef.current);
+      simulateTimerRef.current = null;
+    }
+    if (simulateTimerResourceRef.current) {
+      releaseResource('timer', simulateTimerResourceRef.current);
+      simulateTimerResourceRef.current = null;
+    }
+  }, []);
 
   /**
    * Evaluasi magnitudo percepatan total dan deteksi goncangan (Task 03)
    * Catatan Penting: Perhitungan menggunakan angka mentah (raw number) tanpa .toFixed(2)
    */
-  const evaluateAcceleration = useCallback((sensorReading: SensorData) => {
-    const { x, y, z } = sensorReading;
-    const totalForce = Math.sqrt(x * x + y * y + z * z);
+  const evaluateAcceleration = useCallback(
+    (sensorReading: SensorData) => {
+      const { x, y, z } = sensorReading;
+      const totalForce = Math.sqrt(x * x + y * y + z * z);
 
-    if (totalForce > SHAKE_THRESHOLD) {
-      const now = Date.now();
-      if (now - lastShakeTime.current > COOLDOWN_MS) {
-        lastShakeTime.current = now;
-        setShakeDetected(true);
-        setShakeCount((prev) => prev + 1);
-        setLastShakeTimestamp(
-          new Date().toLocaleTimeString('id-ID', {
-            hour: '2-digit',
-            minute: '2-digit',
-            second: '2-digit',
-          })
-        );
+      if (totalForce > SHAKE_THRESHOLD) {
+        const now = Date.now();
+        if (now - lastShakeTime.current > COOLDOWN_MS) {
+          lastShakeTime.current = now;
 
-        // Trigger umpan balik getaran perangkat keras (Hardware Haptic/Vibration)
-        if (Platform.OS !== 'web') {
-          Vibration.vibrate(400);
+          if (!headlessRef.current) {
+            setShakeDetected(true);
+            setShakeCount((prev) => prev + 1);
+            setLastShakeTimestamp(
+              new Date().toLocaleTimeString('id-ID', {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+              })
+            );
+          }
+
+          // Trigger umpan balik getaran perangkat keras (Hardware Haptic/Vibration)
+          if (Platform.OS !== 'web') {
+            Vibration.vibrate(400);
+          }
+
+          // Jalankan aksi Shake-to-Refresh (mis. refetchAll data cuaca & lahan)
+          if (onShakeRef.current) {
+            onShakeRef.current();
+          }
+
+          // Auto-reset status goncangan setelah 2500ms sesuai spesifikasi (hanya mode visual)
+          if (!headlessRef.current) {
+            clearResetTimer();
+            resetTimerResourceRef.current = trackResource('timer', 'shake-reset');
+            resetTimerRef.current = setTimeout(() => {
+              setShakeDetected(false);
+              resetTimerRef.current = null;
+              releaseResource('timer', resetTimerResourceRef.current);
+              resetTimerResourceRef.current = null;
+            }, SHAKE_RESET_MS);
+          }
         }
-
-        // Jalankan aksi Shake-to-Refresh (mis. refetchAll data cuaca & lahan)
-        if (onShakeRef.current) {
-          onShakeRef.current();
-        }
-
-        // Auto-reset status goncangan setelah 2500ms sesuai spesifikasi
-        if (resetTimerRef.current) {
-          clearTimeout(resetTimerRef.current);
-        }
-        resetTimerRef.current = setTimeout(() => {
-          setShakeDetected(false);
-        }, SHAKE_RESET_MS);
       }
-    }
-  }, []);
-
-  const subRef = useRef<Subscription | null>(null);
+    },
+    [clearResetTimer]
+  );
 
   /**
    * Task 01: Membuka langganan (subscription) ke Accelerometer dengan interval 100ms
@@ -110,11 +159,20 @@ export const useAccelerometer = (options?: UseAccelerometerOptions) => {
     try {
       Accelerometer.setUpdateInterval(intervalRef.current);
       const sub = Accelerometer.addListener((accelerometerData) => {
-        setData(accelerometerData);
+        latestDataRef.current = accelerometerData;
+        if (!headlessRef.current) {
+          setData(accelerometerData);
+        }
         evaluateAcceleration(accelerometerData);
       });
       subRef.current = sub;
-      setSubscription(sub);
+      sensorResourceRef.current = trackResource(
+        'sensor',
+        headlessRef.current ? 'accel-headless' : 'accel-ui'
+      );
+      if (!headlessRef.current) {
+        setIsListening(true);
+      }
     } catch (err) {
       console.warn('[useAccelerometer] Gagal mengaktifkan sensor:', err);
     }
@@ -127,7 +185,11 @@ export const useAccelerometer = (options?: UseAccelerometerOptions) => {
     if (subRef.current) {
       subRef.current.remove();
       subRef.current = null;
-      setSubscription(null);
+      releaseResource('sensor', sensorResourceRef.current);
+      sensorResourceRef.current = null;
+      if (!headlessRef.current) {
+        setIsListening(false);
+      }
     }
   }, []);
 
@@ -142,20 +204,31 @@ export const useAccelerometer = (options?: UseAccelerometerOptions) => {
   /**
    * Simulasi Goncangan untuk keperluan pengujian pada Emulator / Web / Demo
    * Menyuntikkan vektor akselerasi { x: 1.18, y: 1.24, z: 0.86 } -> ~1.91g (> 1.78g)
+   * Timer disimpan di ref & dibersihkan saat unmount (Week 13 - Task 03 Resource Cleanup).
    */
   const simulateShake = useCallback(() => {
     const simulatedReading: SensorData = { x: 1.18, y: 1.24, z: 0.86 };
-    setData(simulatedReading);
+    latestDataRef.current = simulatedReading;
+    if (!headlessRef.current) {
+      setData(simulatedReading);
+    }
     evaluateAcceleration(simulatedReading);
 
-    setTimeout(() => {
-      setData((current) =>
-        current.x === 1.18 && current.y === 1.24
-          ? { x: 0.02, y: 0.05, z: 0.98 }
-          : current
-      );
-    }, SHAKE_RESET_MS);
-  }, [evaluateAcceleration]);
+    if (!headlessRef.current) {
+      clearSimulateTimer();
+      simulateTimerResourceRef.current = trackResource('timer', 'simulate-shake');
+      simulateTimerRef.current = setTimeout(() => {
+        setData((current) =>
+          current.x === 1.18 && current.y === 1.24
+            ? { x: 0.02, y: 0.05, z: 0.98 }
+            : current
+        );
+        simulateTimerRef.current = null;
+        releaseResource('timer', simulateTimerResourceRef.current);
+        simulateTimerResourceRef.current = null;
+      }, SHAKE_RESET_MS);
+    }
+  }, [evaluateAcceleration, clearSimulateTimer]);
 
   useEffect(() => {
     let isMounted = true;
@@ -163,11 +236,11 @@ export const useAccelerometer = (options?: UseAccelerometerOptions) => {
     const initSensor = async () => {
       try {
         const available = await Accelerometer.isAvailableAsync();
-        if (isMounted) {
+        if (isMounted && !headlessRef.current) {
           setIsHardwareAvailable(available);
         }
       } catch {
-        if (isMounted) {
+        if (isMounted && !headlessRef.current) {
           setIsHardwareAvailable(true);
         }
       }
@@ -185,23 +258,24 @@ export const useAccelerometer = (options?: UseAccelerometerOptions) => {
       if (nextAppState === 'active') {
         startListening();
       } else {
-        // Hentikan sensor ketika aplikasi berada di background untuk menghemat baterai
+        // Hentikan sensor ketika aplikasi berada di background untuk menghemat baterai & RAM
         stopListening();
       }
     };
 
     const appStateSub = AppState.addEventListener('change', handleAppStateChange);
+    const appStateResId = trackResource('listener', 'accel-appstate');
 
-    // Lifecycle cleanup: pastikan subscription.remove() selalu dipanggil saat unmount
+    // Lifecycle cleanup: pastikan seluruh subscription, listener, dan timer dibersihkan saat unmount
     return () => {
       isMounted = false;
       stopListening();
       appStateSub.remove();
-      if (resetTimerRef.current) {
-        clearTimeout(resetTimerRef.current);
-      }
+      releaseResource('listener', appStateResId);
+      clearResetTimer();
+      clearSimulateTimer();
     };
-  }, [startListening, stopListening]);
+  }, [startListening, stopListening, clearResetTimer, clearSimulateTimer]);
 
   // Perhitungan magnitudo vektor total dari koordinat mentah (raw numbers)
   const totalAcceleration = Math.sqrt(
@@ -223,7 +297,7 @@ export const useAccelerometer = (options?: UseAccelerometerOptions) => {
     shakeDetected,
     shakeCount,
     lastShakeTimestamp,
-    isAvailable: !!subscription,
+    isAvailable: isListening,
     isHardwareAvailable,
     subscribe,
     unsubscribe,

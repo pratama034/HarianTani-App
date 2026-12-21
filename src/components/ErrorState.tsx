@@ -8,7 +8,7 @@ import {
   ViewStyle,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { ThemeColors, Radius, Spacing, Shadows } from '../constants/theme';
+import { ThemeColors, Radius, Spacing } from '../constants/theme';
 
 export type ErrorStateType =
   | 'offline'
@@ -53,48 +53,38 @@ export function ErrorState({
   })();
 
   let defaultIcon: keyof typeof MaterialCommunityIcons.glyphMap = 'alert-circle-outline';
-  let defaultTitle = 'Gagal mengambil data.';
-  let defaultMessage = 'Terjadi kesalahan pada server. Silakan coba lagi.';
-  let badgeText = statusCode ? `HTTP ${statusCode} Error` : 'API Request Error';
-  let iconBgColor = 'rgba(239, 68, 68, 0.12)';
+  let defaultTitle = 'Gagal mengambil data';
+  let defaultMessage = 'Terjadi kendala pada server. Silakan coba lagi.';
+  let iconBgColor = ThemeColors.errorContainer;
   let iconColor = ThemeColors.error;
-  let badgeBgColor = 'rgba(239, 68, 68, 0.1)';
 
   if (resolvedType === 'offline') {
     defaultIcon = 'wifi-off';
-    defaultTitle = 'Tidak ada koneksi internet.';
-    defaultMessage = 'Periksa koneksi Anda dan coba lagi.';
-    badgeText = 'Network Error • Offline';
-    iconBgColor = 'rgba(239, 68, 68, 0.12)';
+    defaultTitle = 'Tidak dapat terhubung ke server';
+    defaultMessage = 'Periksa koneksi Anda atau pastikan server aktif lalu coba muat ulang.';
+    iconBgColor = ThemeColors.errorContainer;
     iconColor = ThemeColors.error;
-    badgeBgColor = 'rgba(239, 68, 68, 0.1)';
   } else if (resolvedType === 'timeout') {
     defaultIcon = 'clock-alert-outline';
-    defaultTitle = 'Waktu permintaan habis.';
-    defaultMessage = 'Server tidak merespons (timeout). Silakan coba lagi.';
-    badgeText = 'HTTP 408 • Request Timeout';
-    iconBgColor = 'rgba(245, 158, 11, 0.14)';
+    defaultTitle = 'Waktu permintaan habis';
+    defaultMessage = 'Server tidak merespons tepat waktu (408). Silakan coba lagi.';
+    iconBgColor = ThemeColors.warningContainer;
     iconColor = ThemeColors.warning;
-    badgeBgColor = 'rgba(245, 158, 11, 0.12)';
   } else if (resolvedType === 'client_error') {
     defaultIcon = 'alert-circle-outline';
     defaultTitle = statusCode === 404 ? 'Data tidak ditemukan' : 'Permintaan tidak valid';
     defaultMessage =
       statusCode === 404
-        ? 'Data atau resource yang Anda cari tidak tersedia. (404 Not Found)'
-        : `Terjadi kesalahan permintaan dari aplikasi (${statusCode || '4xx'} Client Error).`;
-    badgeText = `HTTP ${statusCode || 400} • Client Error (4xx)`;
-    iconBgColor = 'rgba(245, 158, 11, 0.14)';
+        ? 'Data yang dicari tidak tersedia di server (404).'
+        : `Terjadi kendala permintaan dari aplikasi (${statusCode || '4xx'}).`;
+    iconBgColor = ThemeColors.warningContainer;
     iconColor = ThemeColors.warning;
-    badgeBgColor = 'rgba(245, 158, 11, 0.12)';
   } else if (resolvedType === 'server_error') {
     defaultIcon = 'server-network-off';
-    defaultTitle = 'Terjadi kesalahan pada server.';
-    defaultMessage = `Server sedang mengalami gangguan. Silakan coba lagi nanti. (${statusCode || 500} Internal Server Error)`;
-    badgeText = `HTTP ${statusCode || 500} • Server Error (5xx)`;
-    iconBgColor = 'rgba(239, 68, 68, 0.12)';
+    defaultTitle = 'Server sedang bermasalah';
+    defaultMessage = `Server belum dapat memproses permintaan (${statusCode || 500}). Coba lagi nanti.`;
+    iconBgColor = ThemeColors.errorContainer;
     iconColor = ThemeColors.error;
-    badgeBgColor = 'rgba(239, 68, 68, 0.1)';
   }
 
   const finalTitle = title || defaultTitle;
@@ -109,7 +99,7 @@ export function ErrorState({
         accessibilityLabel={`${finalTitle}. ${finalMessage}`}
       >
         <View style={[styles.compactIconCircle, { backgroundColor: iconBgColor }]}>
-          <MaterialCommunityIcons name={defaultIcon} size={20} color={iconColor} />
+          <MaterialCommunityIcons name={defaultIcon} size={18} color={iconColor} />
         </View>
         <View style={styles.compactContent}>
           <Text style={styles.compactTitle}>{finalTitle}</Text>
@@ -131,8 +121,8 @@ export function ErrorState({
               <ActivityIndicator size="small" color="#FFFFFF" />
             ) : (
               <View style={styles.retryInnerRow}>
-                <MaterialCommunityIcons name="refresh" size={16} color="#FFFFFF" />
-                <Text style={styles.compactRetryText}>Coba Lagi</Text>
+                <MaterialCommunityIcons name="refresh" size={14} color="#FFFFFF" />
+                <Text style={styles.compactRetryText}>Ulangi</Text>
               </View>
             )}
           </TouchableOpacity>
@@ -148,19 +138,14 @@ export function ErrorState({
       accessibilityRole="alert"
       accessibilityLabel={`${finalTitle}. ${finalMessage}`}
     >
-      {/* Status Classification Badge */}
-      <View style={[styles.badgePill, { backgroundColor: badgeBgColor }]}>
-        <Text style={[styles.badgeText, { color: iconColor }]}>{badgeText}</Text>
-      </View>
-
       <View style={[styles.iconCircle, { backgroundColor: iconBgColor }]}>
-        <MaterialCommunityIcons name={defaultIcon} size={44} color={iconColor} />
+        <MaterialCommunityIcons name={defaultIcon} size={32} color={iconColor} />
       </View>
 
-      <Text style={styles.title}>{isRetrying ? 'Mencoba lagi...' : finalTitle}</Text>
+      <Text style={styles.title}>{isRetrying ? 'Menghubungkan ulang...' : finalTitle}</Text>
       <Text style={styles.message}>
         {isRetrying
-          ? 'Menghubungkan ke server dan mengambil data terbaru.'
+          ? 'Sedang mengambil data terbaru dari server.'
           : finalMessage}
       </Text>
 
@@ -181,7 +166,7 @@ export function ErrorState({
             </View>
           ) : (
             <View style={styles.buttonInner}>
-              <MaterialCommunityIcons name="refresh" size={20} color="#FFFFFF" />
+              <MaterialCommunityIcons name="refresh" size={18} color="#FFFFFF" />
               <Text style={styles.retryButtonText}>Coba Lagi</Text>
             </View>
           )}
@@ -195,58 +180,44 @@ const styles = StyleSheet.create({
   container: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: Spacing.xl + 8,
-    paddingHorizontal: Spacing.xl,
+    paddingVertical: Spacing.xl,
+    paddingHorizontal: Spacing.lg,
     backgroundColor: ThemeColors.surface,
     borderRadius: Radius.lg,
     borderWidth: 1,
-    borderColor: 'rgba(239, 68, 68, 0.18)',
+    borderColor: ThemeColors.border,
     marginVertical: Spacing.md,
-    ...Shadows.card,
-  },
-  badgePill: {
-    paddingHorizontal: 12,
-    paddingVertical: 4,
-    borderRadius: Radius.full,
-    marginBottom: Spacing.md,
-  },
-  badgeText: {
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 0.3,
-    textTransform: 'uppercase',
   },
   iconCircle: {
-    width: 84,
-    height: 84,
+    width: 64,
+    height: 64,
     borderRadius: Radius.full,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: Spacing.md,
   },
   title: {
-    fontSize: 19,
-    fontWeight: '700',
+    fontSize: 17,
+    fontWeight: '600',
     color: ThemeColors.text,
     textAlign: 'center',
-    marginBottom: Spacing.xs,
+    marginBottom: 6,
   },
   message: {
-    fontSize: 14,
+    fontSize: 13.5,
     color: ThemeColors.textSecondary,
     textAlign: 'center',
-    lineHeight: 21,
+    lineHeight: 20,
     marginBottom: Spacing.lg,
-    maxWidth: 320,
+    maxWidth: 300,
   },
   retryButton: {
-    backgroundColor: ThemeColors.error,
-    paddingVertical: Spacing.sm + 4,
-    paddingHorizontal: Spacing.xl + 8,
+    backgroundColor: ThemeColors.primary,
+    paddingVertical: 11,
+    paddingHorizontal: 24,
     borderRadius: Radius.full,
-    minWidth: 180,
+    minWidth: 150,
     alignItems: 'center',
-    ...Shadows.button,
   },
   buttonDisabled: {
     opacity: 0.7,
@@ -259,24 +230,24 @@ const styles = StyleSheet.create({
   },
   retryButtonText: {
     color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '700',
+    fontSize: 14,
+    fontWeight: '600',
   },
 
   // Compact Banner Styles
   compactContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: Spacing.sm + 2,
+    padding: 12,
     backgroundColor: '#FEF2F2',
     borderRadius: Radius.md,
     borderWidth: 1,
-    borderColor: 'rgba(239, 68, 68, 0.25)',
+    borderColor: '#FECACA',
     marginVertical: Spacing.xs,
   },
   compactIconCircle: {
-    width: 36,
-    height: 36,
+    width: 34,
+    height: 34,
     borderRadius: Radius.full,
     alignItems: 'center',
     justifyContent: 'center',
@@ -288,7 +259,7 @@ const styles = StyleSheet.create({
   },
   compactTitle: {
     fontSize: 13,
-    fontWeight: '700',
+    fontWeight: '600',
     color: '#991B1B',
   },
   compactMessage: {

@@ -5,6 +5,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -182,16 +183,19 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const value: PreferencesContextType = {
-    preferences,
-    displayName: preferences.displayName,
-    defaultUnit: preferences.defaultUnit,
-    compactMode: preferences.compactMode,
-    isHydrated,
-    hasPersistedData,
-    updatePreferences,
-    resetPreferences,
-  };
+  const value = useMemo<PreferencesContextType>(
+    () => ({
+      preferences,
+      displayName: preferences.displayName,
+      defaultUnit: preferences.defaultUnit,
+      compactMode: preferences.compactMode,
+      isHydrated,
+      hasPersistedData,
+      updatePreferences,
+      resetPreferences,
+    }),
+    [preferences, isHydrated, hasPersistedData, updatePreferences, resetPreferences]
+  );
 
   return (
     <PreferencesContext.Provider value={value}>

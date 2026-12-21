@@ -8,7 +8,7 @@ import {
   ViewStyle,
   TextStyle,
 } from 'react-native';
-import { ThemeColors, Radius, Spacing, Shadows } from '../constants/theme';
+import { ThemeColors, Radius, Spacing } from '../constants/theme';
 
 export interface FormInputProps extends TextInputProps {
   label?: string;
@@ -76,25 +76,24 @@ const styles = StyleSheet.create({
     marginBottom: Spacing.md,
   },
   label: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: ThemeColors.text,
+    fontSize: 13,
+    fontWeight: '500',
+    color: '#374151',
     marginBottom: 6,
   },
   inputContainer: {
-    height: 48, // 48px per DESIGN.md
+    height: 48,
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
-    borderRadius: Radius.md, // 12px
+    borderRadius: Radius.md,
     borderWidth: 1,
-    borderColor: ThemeColors.border,
+    borderColor: '#E5E7EB',
     paddingHorizontal: 14,
-    ...Shadows.subtle,
   },
   focusedContainer: {
-    borderColor: ThemeColors.primaryContainer,
-    backgroundColor: ThemeColors.surfaceLow,
+    borderColor: ThemeColors.primary,
+    backgroundColor: '#FFFFFF',
     borderWidth: 1.5,
   },
   errorContainer: {
@@ -104,7 +103,7 @@ const styles = StyleSheet.create({
   input: {
     flex: 1,
     height: '100%',
-    fontSize: 14,
+    fontSize: 14.5,
     color: ThemeColors.text,
   },
   leftIconContainer: {
@@ -116,12 +115,12 @@ const styles = StyleSheet.create({
   errorText: {
     fontSize: 12,
     color: ThemeColors.loss,
-    marginTop: 4,
+    marginTop: 5,
     fontWeight: '500',
   },
   hintText: {
     fontSize: 12,
     color: ThemeColors.textSecondary,
-    marginTop: 4,
+    marginTop: 5,
   },
 });

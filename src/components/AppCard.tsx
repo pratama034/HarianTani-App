@@ -44,7 +44,7 @@ export function AppCard({
 
 const styles = StyleSheet.create({
   base: {
-    borderRadius: Radius.lg, // 16px per Modern Agritech Precision DESIGN.md
+    borderRadius: Radius.lg,
     padding: Spacing.md,
     marginVertical: Spacing.xs,
   },

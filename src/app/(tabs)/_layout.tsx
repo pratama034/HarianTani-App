@@ -1,12 +1,13 @@
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { Tabs, Redirect, useRouter, type Href } from 'expo-router';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ThemeColors, Radius, Spacing, Shadows } from '../../constants/theme';
+import { ThemeColors, Radius, Shadows } from '../../constants/theme';
 import { useAuth } from '../../context/AuthContext';
 import { useAppContext, SimulationScenario } from '../../context/AppContext';
 import { usePreferences } from '../../context/PreferencesContext';
+import { ApiDiagnosticModal } from '../../components/ApiDiagnosticModal';
 import {
   View,
   TouchableOpacity,
@@ -15,24 +16,174 @@ import {
   ActivityIndicator,
   StyleSheet,
   Text,
-  Modal,
-  ScrollView,
 } from 'react-native';
 
+type FloatingTabBarProps = Parameters<
+  NonNullable<React.ComponentProps<typeof Tabs>['tabBar']>
+>[0];
+
+type IconName = keyof typeof MaterialCommunityIcons.glyphMap;
+
+const TAB_ICON_MAP: Record<string, { active: IconName; inactive: IconName }> = {
+  index: { active: 'home', inactive: 'home-outline' },
+  lahan: { active: 'map', inactive: 'map-outline' },
+  jadwal: { active: 'calendar-month', inactive: 'calendar-month-outline' },
+  jurnal: { active: 'receipt-text', inactive: 'receipt-text-outline' },
+  panen: { active: 'sprout', inactive: 'sprout-outline' },
+};
+
+const TAB_LABEL_MAP: Record<string, string> = {
+  index: 'Beranda',
+  lahan: 'Lahan',
+  jadwal: 'Jadwal',
+  jurnal: 'Jurnal',
+  panen: 'Panen',
+};
+
+function FloatingPillTabBar({
+  state,
+  descriptors,
+  emitter,
+  navigateToTab,
+  insets,
+}: FloatingTabBarProps) {
+  return (
+    <View
+      pointerEvents="box-none"
+      style={[
+        styles.floatingBarWrapper,
+        { bottom: Math.max(insets.bottom, 14) },
+      ]}
+    >
+      <View style={styles.floatingBar} accessibilityRole="tablist">
+        {state.routes.map((route, index) => {
+          const { options } = descriptors[route.key];
+          const isFocused = state.index === index;
+
+          const label =
+            typeof options.title === 'string'
+              ? options.title
+              : TAB_LABEL_MAP[route.name] ?? route.name;
+
+          const icons = TAB_ICON_MAP[route.name] ?? {
+            active: 'circle',
+            inactive: 'circle-outline',
+          };
+
+          const handlePress = () => {
+            const event = emitter.emit({
+              type: 'tabPress',
+              target: route.key,
+              canPreventDefault: true,
+            });
+
+            if (!isFocused && !event.defaultPrevented) {
+              navigateToTab(route.key);
+            }
+          };
+
+          const handleLongPress = () => {
+            emitter.emit({
+              type: 'tabLongPress',
+              target: route.key,
+            });
+          };
+
+          if (isFocused) {
+            return (
+              <TouchableOpacity
+                key={route.key}
+                style={styles.activeTabPill}
+                onPress={handlePress}
+                onLongPress={handleLongPress}
+                activeOpacity={0.88}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: true }}
+                accessibilityLabel={options.tabBarAccessibilityLabel ?? label}
+                testID={options.tabBarButtonTestID}
+              >
+                <MaterialCommunityIcons
+                  name={icons.active}
+                  size={20}
+                  color={ThemeColors.onPrimary}
+                />
+                <Text style={styles.activeTabLabel} numberOfLines={1}>
+                  {label}
+                </Text>
+              </TouchableOpacity>
+            );
+          }
+
+          return (
+            <TouchableOpacity
+              key={route.key}
+              style={styles.inactiveTabButton}
+              onPress={handlePress}
+              onLongPress={handleLongPress}
+              activeOpacity={0.75}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: false }}
+              accessibilityLabel={options.tabBarAccessibilityLabel ?? label}
+              testID={options.tabBarButtonTestID}
+            >
+              <MaterialCommunityIcons
+                name={icons.inactive}
+                size={22}
+                color={ThemeColors.tabBarInactive}
+              />
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
 export default function TabLayout() {
-  const { isAuthenticated, isLoading, logout, user } = useAuth();
+  const { isAuthenticated, isLoading, user } = useAuth();
   const { displayName } = usePreferences();
   const { apiStatus, statusCode, simulateApiCondition } = useAppContext();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const [isDiagnosticOpen, setIsDiagnosticOpen] = useState(false);
 
-  const activeDisplayName = displayName.trim() || user?.name || 'Petani HarianTani';
+  const activeDisplayName = displayName.trim() || user?.name || 'Petani';
+  const avatarInitials =
+    activeDisplayName
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((word) => word[0]?.toUpperCase() || '')
+      .join('') || 'PT';
+
+  const handleCloseDiagnostic = useCallback(() => {
+    setIsDiagnosticOpen(false);
+  }, []);
+
+  const handleOpenPerformancePanel = useCallback(() => {
+    router.push('/profil' as Href);
+  }, [router]);
+
+  const handleSelectScenario = useCallback(
+    (scenario: SimulationScenario) => {
+      setIsDiagnosticOpen(false);
+      void simulateApiCondition(scenario);
+    },
+    [simulateApiCondition]
+  );
+
+  const handleNotificationPress = useCallback(() => {
+    Alert.alert(
+      'Ringkasan Hari Ini',
+      '• Seluruh petak lahan terpantau normal\n• Cuaca cerah berawan 28°C\n• Cek jadwal perawatan di tab Jadwal',
+      [{ text: 'Mengerti', style: 'default' }]
+    );
+  }, []);
 
   if (isLoading) {
     return (
       <View style={styles.centerContainer}>
-        <ActivityIndicator size="large" color={ThemeColors.primaryContainer} />
+        <ActivityIndicator size="large" color={ThemeColors.primary} />
       </View>
     );
   }
@@ -41,339 +192,98 @@ export default function TabLayout() {
     return <Redirect href="/(auth)/login" />;
   }
 
-  const handleSelectScenario = (scenario: SimulationScenario) => {
-    setIsDiagnosticOpen(false);
-    void simulateApiCondition(scenario);
-  };
+  const hasNetworkWarning =
+    apiStatus === 'offline' || apiStatus === 'timeout' || apiStatus === 'error';
 
-  const handleNotificationPress = () => {
-    Alert.alert(
-      'Notifikasi Operasional',
-      'Ringkasan status harian:\n• Seluruh petak lahan terpantau optimal\n• Cuaca cerah berawan 28°C mendukung kegiatan lapang\n• Jadwal pemupukan siap dilaksanakan',
-      [{ text: 'Mengerti', style: 'default' }]
-    );
-  };
+  const warningLabel =
+    apiStatus === 'offline'
+      ? 'Offline'
+      : apiStatus === 'timeout'
+        ? 'Timeout'
+        : 'Gangguan';
 
-  const handleLogoutPress = () => {
-    const userName = activeDisplayName;
-    const performLogout = async () => {
-      const res = await logout();
-      if (res.success) {
-        router.replace('/(auth)/login');
-      } else {
-        Alert.alert('Gagal Keluar', res.error || 'Terjadi kesalahan saat keluar.');
-      }
-    };
-
-    if (Platform.OS === 'web') {
-      if (
-        typeof window !== 'undefined' &&
-        window.confirm(`Halo ${userName}, apakah Anda yakin ingin keluar dari HarianTani?`)
-      ) {
-        void performLogout();
-      }
-    } else {
-      Alert.alert(
-        'Konfirmasi Keluar',
-        `Halo ${userName}, apakah Anda yakin ingin keluar dari akun HarianTani?`,
-        [
-          { text: 'Batal', style: 'cancel' },
-          { text: 'Keluar', style: 'destructive', onPress: performLogout },
-        ]
-      );
-    }
-  };
-
-  // Tentukan ikon & warna status jaringan secara dinamis (Pekan 6)
-  let cloudIconName: keyof typeof MaterialCommunityIcons.glyphMap = 'cloud-check-outline';
-  let cloudIconColor = '#6CF8BB';
-
-  if (apiStatus === 'offline') {
-    cloudIconName = 'wifi-off';
-    cloudIconColor = '#FCA5A5';
-  } else if (apiStatus === 'timeout') {
-    cloudIconName = 'clock-alert-outline';
-    cloudIconColor = '#FDE047';
-  } else if (apiStatus === 'error') {
-    cloudIconName = 'cloud-alert';
-    cloudIconColor = '#FCA5A5';
-  } else if (apiStatus === 'loading') {
-    cloudIconName = 'cloud-sync-outline';
-    cloudIconColor = '#FDE047';
-  }
-
-  const renderHeaderTitle = (
-    screenSubtitle: string,
-    subtitleIcon: keyof typeof MaterialCommunityIcons.glyphMap = 'map-marker'
-  ) => (
-    <View style={styles.headerTitleContainer}>
-      <View style={styles.headerLogoBox}>
-        <MaterialCommunityIcons
-          name="leaf"
-          size={20}
-          color="#6CF8BB"
-        />
+  const renderBrandHeader = () => (
+    <View style={styles.brandHeaderRow}>
+      <View style={styles.brandIconBox}>
+        <MaterialCommunityIcons name="sprout" size={16} color="#FFFFFF" />
       </View>
-      <View style={styles.headerTextCol}>
-        <View style={styles.headerBrandRow}>
-          <Text style={styles.headerBrandTitle}>HarianTani</Text>
-          <View style={styles.headerLiveDot} />
-        </View>
-        <View style={styles.headerSubtitleRow}>
-          <MaterialCommunityIcons
-            name={subtitleIcon}
-            size={12}
-            color="#6CF8BB"
-          />
-          <Text style={styles.headerBrandSubtitle} numberOfLines={1}>
-            {screenSubtitle}
-          </Text>
-        </View>
-      </View>
+      <Text style={styles.brandTitle}>HarianTani</Text>
     </View>
+  );
+
+  const renderSectionTitle = (label: string) => (
+    <Text style={styles.sectionHeaderTitle}>{label}</Text>
   );
 
   return (
     <>
-      <StatusBar style="light" />
+      <StatusBar style="dark" />
 
-      {/* Modal Panel Diagnostik & Penguji Kondisi API (Sprint 04 & Sprint 05 Demo) */}
-      <Modal
+      <ApiDiagnosticModal
         visible={isDiagnosticOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setIsDiagnosticOpen(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <ScrollView
-              showsVerticalScrollIndicator={false}
-              contentContainerStyle={styles.modalScrollContent}
-              bounces={false}
-            >
-              <View style={styles.modalHeaderRow}>
-                <View style={styles.modalTitleRow}>
-                  <MaterialCommunityIcons
-                    name="shield-sync"
-                    size={22}
-                    color={ThemeColors.primaryContainer}
-                  />
-                  <Text style={styles.modalTitle}>Status & Uji REST API</Text>
-                </View>
-                <TouchableOpacity
-                  onPress={() => setIsDiagnosticOpen(false)}
-                  accessibilityRole="button"
-                  accessibilityLabel="Tutup Panel"
-                >
-                  <MaterialCommunityIcons
-                    name="close"
-                    size={22}
-                    color={ThemeColors.textSecondary}
-                  />
-                </TouchableOpacity>
-              </View>
-
-              <View style={styles.statusSummaryBox}>
-                <Text style={styles.statusSummaryLabel}>Status Saat Ini:</Text>
-                <Text style={styles.statusSummaryValue}>
-                  {apiStatus === 'success' && '200 OK — Cloud REST API Active (JWT Protected)'}
-                  {apiStatus === 'idle' && '200 OK — Sinkronisasi Aktif'}
-                  {apiStatus === 'loading' && 'Loading — Sedang menghubungi server...'}
-                  {apiStatus === 'offline' && 'Offline — Tidak ada koneksi internet'}
-                  {apiStatus === 'timeout' && '408 Timeout — Waktu permintaan habis'}
-                  {apiStatus === 'error' &&
-                    `HTTP ${statusCode || 500} Error — Kegagalan respons server`}
-                </Text>
-                <Text style={styles.statusSecurityNote}>
-                  • Keamanan Pekan 5: JWT Bearer Token + SecureStore + 401 Auto-Logout{'\n'}
-                  • Keandalan Pekan 6: Timeout 12s AbortController + Klasifikasi 2xx/4xx/5xx & Offline
-                </Text>
-              </View>
-
-              <Text style={styles.simulatorSectionTitle}>
-                Simulator Kondisi Jaringan (Demo Pekan 6):
-              </Text>
-
-              <TouchableOpacity
-                style={[
-                  styles.scenarioBtn,
-                  (apiStatus === 'success' || apiStatus === 'idle') && styles.scenarioBtnActive,
-                ]}
-                onPress={() => handleSelectScenario('normal')}
-              >
-                <MaterialCommunityIcons name="check-circle" size={18} color="#006C49" />
-                <View style={styles.scenarioTextCol}>
-                  <Text style={styles.scenarioBtnTitle}>1. Normal / Live API (200 OK)</Text>
-                  <Text style={styles.scenarioBtnDesc}>
-                    Hubungkan kembali ke server Supabase REST API normal
-                  </Text>
-                </View>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  styles.scenarioBtn,
-                  apiStatus === 'offline' && styles.scenarioBtnActive,
-                ]}
-                onPress={() => handleSelectScenario('offline')}
-              >
-                <MaterialCommunityIcons name="wifi-off" size={18} color="#DC2626" />
-                <View style={styles.scenarioTextCol}>
-                  <Text style={styles.scenarioBtnTitle}>2. Simulasi Offline (Tidak Ada Internet)</Text>
-                  <Text style={styles.scenarioBtnDesc}>
-                    Uji tampilan Offline State & tombol Retry ketika jaringan terputus
-                  </Text>
-                </View>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  styles.scenarioBtn,
-                  apiStatus === 'timeout' && styles.scenarioBtnActive,
-                ]}
-                onPress={() => handleSelectScenario('timeout')}
-              >
-                <MaterialCommunityIcons name="clock-alert-outline" size={18} color="#D97706" />
-                <View style={styles.scenarioTextCol}>
-                  <Text style={styles.scenarioBtnTitle}>3. Simulasi Request Timeout (408)</Text>
-                  <Text style={styles.scenarioBtnDesc}>
-                    Uji penanganan saat server terlalu lama merespons
-                  </Text>
-                </View>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  styles.scenarioBtn,
-                  apiStatus === 'error' && statusCode === 404 && styles.scenarioBtnActive,
-                ]}
-                onPress={() => handleSelectScenario('http_404')}
-              >
-                <MaterialCommunityIcons name="file-search-outline" size={18} color="#D97706" />
-                <View style={styles.scenarioTextCol}>
-                  <Text style={styles.scenarioBtnTitle}>4. Simulasi Client Error (404 Not Found)</Text>
-                  <Text style={styles.scenarioBtnDesc}>
-                    Uji respons HTTP 4xx ketika endpoint/data tidak ditemukan
-                  </Text>
-                </View>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  styles.scenarioBtn,
-                  apiStatus === 'error' && statusCode === 500 && styles.scenarioBtnActive,
-                ]}
-                onPress={() => handleSelectScenario('http_500')}
-              >
-                <MaterialCommunityIcons name="server-network-off" size={18} color="#DC2626" />
-                <View style={styles.scenarioTextCol}>
-                  <Text style={styles.scenarioBtnTitle}>5. Simulasi Server Error (500 Internal)</Text>
-                  <Text style={styles.scenarioBtnDesc}>
-                    Uji respons HTTP 5xx ketika server mengalami gangguan
-                  </Text>
-                </View>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.closeModalBtn}
-                onPress={() => setIsDiagnosticOpen(false)}
-              >
-                <Text style={styles.closeModalBtnText}>Tutup Panel</Text>
-              </TouchableOpacity>
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
+        apiStatus={apiStatus}
+        statusCode={statusCode}
+        onClose={handleCloseDiagnostic}
+        onSelectScenario={handleSelectScenario}
+        onOpenPerformancePanel={handleOpenPerformancePanel}
+      />
 
       <Tabs
+        tabBar={(props) => <FloatingPillTabBar {...props} />}
         screenOptions={{
-          tabBarActiveTintColor: ThemeColors.tabBarActive,
-          tabBarInactiveTintColor: ThemeColors.tabBarInactive,
-          tabBarStyle: [
-            styles.tabBar,
-            {
-              height: Platform.select({
-                ios: 56 + Math.max(insets.bottom, 16),
-                android: 60 + Math.max(insets.bottom, 8),
-                default: 64,
-              }),
-              paddingBottom: Platform.select({
-                ios: Math.max(insets.bottom, 10),
-                android: Math.max(insets.bottom, 8),
-                default: 8,
-              }),
-            },
-          ],
-          tabBarLabelStyle: styles.tabBarLabel,
-          tabBarItemStyle: styles.tabBarItem,
+          sceneStyle: { backgroundColor: ThemeColors.background },
           headerStyle: [
             styles.header,
             insets.top > 0 && {
               height: Platform.select({
-                ios: 50 + insets.top,
-                android: 56 + insets.top,
-                default: 64,
+                ios: 48 + insets.top,
+                android: 54 + insets.top,
+                default: 60,
               }),
             },
           ],
           headerShadowVisible: false,
           headerRight: () => (
             <View style={styles.headerRightContainer}>
-              <TouchableOpacity
-                style={styles.headerCircleButton}
-                onPress={() => setIsDiagnosticOpen(true)}
-                accessibilityRole="button"
-                accessibilityLabel="Status dan Simulasi REST API"
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              >
-                <MaterialCommunityIcons
-                  name={cloudIconName}
-                  size={19}
-                  color={cloudIconColor}
-                />
-              </TouchableOpacity>
+              {hasNetworkWarning && (
+                <TouchableOpacity
+                  style={styles.warningPill}
+                  onPress={() => setIsDiagnosticOpen(true)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Status jaringan bermasalah, ketuk untuk periksa"
+                >
+                  <MaterialCommunityIcons
+                    name={apiStatus === 'offline' ? 'wifi-off' : 'alert-circle-outline'}
+                    size={13}
+                    color={ThemeColors.warning}
+                  />
+                  <Text style={styles.warningPillText}>{warningLabel}</Text>
+                </TouchableOpacity>
+              )}
 
               <TouchableOpacity
-                style={styles.headerCircleButton}
+                style={styles.headerIconBtn}
                 onPress={handleNotificationPress}
                 accessibilityRole="button"
-                accessibilityLabel="Notifikasi Operasional"
+                accessibilityLabel="Notifikasi"
                 hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
               >
                 <MaterialCommunityIcons
                   name="bell-outline"
-                  size={20}
-                  color="#FFFFFF"
+                  size={21}
+                  color="#374151"
                 />
                 <View style={styles.notificationDot} />
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={styles.headerCircleButton}
+                style={styles.avatarButton}
                 onPress={() => router.push('/profil' as Href)}
                 accessibilityRole="button"
                 accessibilityLabel="Profil dan Pengaturan"
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               >
-                <MaterialCommunityIcons
-                  name="account-circle-outline"
-                  size={20}
-                  color="#FFFFFF"
-                />
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.headerCircleButton}
-                onPress={handleLogoutPress}
-                accessibilityRole="button"
-                accessibilityLabel="Keluar Akun"
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              >
-                <MaterialCommunityIcons
-                  name="logout"
-                  size={18}
-                  color="#FFFFFF"
-                />
+                <Text style={styles.avatarText}>{avatarInitials}</Text>
               </TouchableOpacity>
             </View>
           ),
@@ -383,80 +293,37 @@ export default function TabLayout() {
           name="index"
           options={{
             title: 'Beranda',
-            headerTitle: () => renderHeaderTitle(activeDisplayName, 'account-outline'),
-            tabBarIcon: ({ color, focused }) => (
-              <View style={[styles.iconWrapper, focused && styles.iconWrapperActive]}>
-                <MaterialCommunityIcons
-                  name={focused ? 'home' : 'home-outline'}
-                  size={20}
-                  color={focused ? '#005139' : (typeof color === 'string' ? color : ThemeColors.tabBarInactive)}
-                />
-              </View>
-            ),
+            headerShown: false,
+            headerTitle: renderBrandHeader,
           }}
         />
         <Tabs.Screen
           name="lahan"
           options={{
             title: 'Lahan',
-            headerTitle: () => renderHeaderTitle('Lahan'),
-            tabBarIcon: ({ color, focused }) => (
-              <View style={[styles.iconWrapper, focused && styles.iconWrapperActive]}>
-                <MaterialCommunityIcons
-                  name={focused ? 'view-grid' : 'view-grid-outline'}
-                  size={20}
-                  color={focused ? '#005139' : (typeof color === 'string' ? color : ThemeColors.tabBarInactive)}
-                />
-              </View>
-            ),
+            headerShown: false,
+            headerTitle: () => renderSectionTitle('Lahan'),
           }}
         />
         <Tabs.Screen
           name="jadwal"
           options={{
             title: 'Jadwal',
-            headerTitle: () => renderHeaderTitle('Jadwal'),
-            tabBarIcon: ({ color, focused }) => (
-              <View style={[styles.iconWrapper, focused && styles.iconWrapperActive]}>
-                <MaterialCommunityIcons
-                  name={focused ? 'calendar-month' : 'calendar-month-outline'}
-                  size={20}
-                  color={focused ? '#005139' : (typeof color === 'string' ? color : ThemeColors.tabBarInactive)}
-                />
-              </View>
-            ),
+            headerTitle: () => renderSectionTitle('Jadwal'),
           }}
         />
         <Tabs.Screen
           name="jurnal"
           options={{
             title: 'Jurnal',
-            headerTitle: () => renderHeaderTitle('Jurnal'),
-            tabBarIcon: ({ color, focused }) => (
-              <View style={[styles.iconWrapper, focused && styles.iconWrapperActive]}>
-                <MaterialCommunityIcons
-                  name={focused ? 'book-open-variant' : 'book-open-outline'}
-                  size={20}
-                  color={focused ? '#005139' : (typeof color === 'string' ? color : ThemeColors.tabBarInactive)}
-                />
-              </View>
-            ),
+            headerTitle: () => renderSectionTitle('Jurnal'),
           }}
         />
         <Tabs.Screen
           name="panen"
           options={{
             title: 'Panen',
-            headerTitle: () => renderHeaderTitle('Panen'),
-            tabBarIcon: ({ color, focused }) => (
-              <View style={[styles.iconWrapper, focused && styles.iconWrapperActive]}>
-                <MaterialCommunityIcons
-                  name="trending-up"
-                  size={20}
-                  color={focused ? '#005139' : (typeof color === 'string' ? color : ThemeColors.tabBarInactive)}
-                />
-              </View>
-            ),
+            headerTitle: () => renderSectionTitle('Panen'),
           }}
         />
       </Tabs>
@@ -472,233 +339,126 @@ const styles = StyleSheet.create({
     backgroundColor: ThemeColors.background,
   },
   header: {
-    backgroundColor: ThemeColors.headerBackground, // #0E3E2D
-    elevation: 4,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.14,
-    shadowRadius: 8,
+    backgroundColor: ThemeColors.surface,
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255, 255, 255, 0.10)',
-    height: Platform.OS === 'ios' ? 98 : 66,
+    borderBottomColor: ThemeColors.outline,
+    height: Platform.OS === 'ios' ? 96 : 60,
   },
-  headerTitleContainer: {
+  brandHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    maxWidth: 190,
   },
-  headerLogoBox: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    backgroundColor: 'rgba(255, 255, 255, 0.14)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.20)',
+  brandIconBox: {
+    width: 28,
+    height: 28,
+    borderRadius: Radius.sm,
+    backgroundColor: ThemeColors.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  headerTextCol: {
-    flexDirection: 'column',
-    justifyContent: 'center',
-    flexShrink: 1,
-  },
-  headerBrandRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  headerBrandTitle: {
-    fontSize: 16,
+  brandTitle: {
+    fontSize: 17,
     fontWeight: '700',
-    color: '#FFFFFF',
-    letterSpacing: -0.2,
-    lineHeight: 20,
+    color: ThemeColors.text,
+    letterSpacing: -0.3,
   },
-  headerLiveDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-    backgroundColor: '#6CF8BB',
-  },
-  headerSubtitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    marginTop: 1,
-  },
-  headerBrandSubtitle: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: 'rgba(255, 255, 255, 0.88)',
+  sectionHeaderTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: ThemeColors.text,
+    letterSpacing: -0.3,
   },
   headerRightContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginRight: 12,
-    gap: 6,
+    marginRight: 16,
+    gap: 10,
   },
-  headerCircleButton: {
+  warningPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: ThemeColors.warningContainer,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: Radius.full,
+  },
+  warningPillText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: ThemeColors.onWarningContainer,
+  },
+  headerIconBtn: {
     width: 34,
     height: 34,
-    borderRadius: Radius.full,
-    backgroundColor: 'rgba(255, 255, 255, 0.14)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.18)',
+    borderRadius: 17,
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
   },
   notificationDot: {
     position: 'absolute',
-    top: 8,
-    right: 8,
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#6CF8BB',
-    borderWidth: 1.5,
-    borderColor: '#0E3E2D',
+    top: 7,
+    right: 7,
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: ThemeColors.primary,
   },
-  tabBar: {
-    backgroundColor: ThemeColors.tabBarBackground, // #0E3E2D
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255, 255, 255, 0.10)',
-    height: Platform.OS === 'ios' ? 84 : 66,
-    paddingBottom: Platform.OS === 'ios' ? 22 : 8,
-    paddingTop: 6,
-    elevation: 10,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: -4 },
-    shadowOpacity: 0.15,
-    shadowRadius: 12,
+  avatarButton: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: ThemeColors.surfaceSage,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  tabBarItem: {
-    paddingVertical: 2,
+  avatarText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: ThemeColors.primary,
   },
-  tabBarLabel: {
-    fontSize: 11,
+  // Floating Pill Bottom Tab Bar (DESIGN_V2.md)
+  floatingBarWrapper: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    alignItems: 'center',
+  },
+  floatingBar: {
+    width: '100%',
+    maxWidth: 420,
+    height: 64,
+    borderRadius: Radius.full,
+    backgroundColor: ThemeColors.surface,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 10,
+    ...Shadows.floatingTabBar,
+  },
+  activeTabPill: {
+    height: 44,
+    paddingHorizontal: 16,
+    borderRadius: Radius.full,
+    backgroundColor: ThemeColors.primary,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  activeTabLabel: {
+    fontSize: 12,
     fontWeight: '600',
-    marginTop: 2,
+    color: ThemeColors.onPrimary,
+    letterSpacing: 0.1,
   },
-  iconWrapper: {
-    width: 46,
-    height: 28,
+  inactiveTabButton: {
+    width: 44,
+    height: 44,
     borderRadius: Radius.full,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  iconWrapperActive: {
-    backgroundColor: '#ABF1CF',
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.45)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: Spacing.md,
-  },
-  modalCard: {
-    width: '100%',
-    maxWidth: 420,
-    maxHeight: '85%',
-    backgroundColor: '#FFFFFF',
-    borderRadius: Radius.lg,
-    padding: Spacing.md + 2,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    ...Shadows.card,
-  },
-  modalScrollContent: {
-    paddingBottom: 4,
-  },
-  modalHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: Spacing.md,
-  },
-  modalTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  modalTitle: {
-    fontSize: 17,
-    fontWeight: '700',
-    color: ThemeColors.text,
-  },
-  statusSummaryBox: {
-    backgroundColor: '#ECFDF5',
-    borderRadius: Radius.md,
-    padding: Spacing.sm + 4,
-    borderWidth: 1,
-    borderColor: '#A7F3D0',
-    marginBottom: Spacing.md,
-  },
-  statusSummaryLabel: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: ThemeColors.textSecondary,
-    textTransform: 'uppercase',
-  },
-  statusSummaryValue: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: ThemeColors.text,
-    marginTop: 2,
-    marginBottom: 6,
-  },
-  statusSecurityNote: {
-    fontSize: 11.5,
-    color: ThemeColors.textSecondary,
-    lineHeight: 17,
-  },
-  simulatorSectionTitle: {
-    fontSize: 12.5,
-    fontWeight: '700',
-    color: ThemeColors.text,
-    marginBottom: Spacing.xs,
-  },
-  scenarioBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderRadius: Radius.md,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    backgroundColor: '#FFFFFF',
-    marginBottom: 8,
-    gap: 10,
-  },
-  scenarioBtnActive: {
-    borderColor: ThemeColors.primaryContainer,
-    backgroundColor: '#ECFDF5',
-  },
-  scenarioTextCol: {
-    flex: 1,
-  },
-  scenarioBtnTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: ThemeColors.text,
-  },
-  scenarioBtnDesc: {
-    fontSize: 11.5,
-    color: ThemeColors.textSecondary,
-    marginTop: 1,
-  },
-  closeModalBtn: {
-    marginTop: Spacing.xs,
-    backgroundColor: ThemeColors.primaryContainer,
-    paddingVertical: 12,
-    borderRadius: Radius.md,
-    alignItems: 'center',
-  },
-  closeModalBtnText: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '700',
   },
 });

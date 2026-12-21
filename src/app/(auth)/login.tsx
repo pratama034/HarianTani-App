@@ -13,15 +13,16 @@ import { useRouter } from 'expo-router';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ThemeColors, Radius, Spacing, Shadows } from '../../constants/theme';
+import { ThemeColors, Radius, Spacing } from '../../constants/theme';
 import { useAuth } from '../../context/AuthContext';
 import { FormInput } from '../../components/FormInput';
 import { PrimaryButton } from '../../components/PrimaryButton';
+import { SecondaryButton } from '../../components/SecondaryButton';
 
 export default function LoginScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { login, isSecureHardwareAvailable } = useAuth();
+  const { login } = useAuth();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -57,15 +58,15 @@ export default function LoginScreen() {
   const handleBiometricPrompt = () => {
     Alert.alert(
       'Autentikasi Biometrik',
-      'Fitur pemindaian biometrik siap digunakan setelah Anda masuk menggunakan email & kata sandi terdaftar.',
+      'Masuk dengan sidik jari tersedia setelah Anda masuk menggunakan email dan kata sandi terdaftar.',
       [{ text: 'Mengerti' }]
     );
   };
 
   const handleForgotPassword = () => {
     Alert.alert(
-      'Pemulihan Kata Sandi',
-      'Tautan pemulihan kata sandi akan dikirimkan ke alamat email petani terdaftar.',
+      'Lupa Kata Sandi',
+      'Tautan pemulihan kata sandi akan dikirimkan ke alamat email akun Anda.',
       [{ text: 'Mengerti' }]
     );
   };
@@ -75,110 +76,35 @@ export default function LoginScreen() {
       style={styles.keyboardContainer}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <StatusBar style="light" />
-
-      {/* Top App Bar (Modern Agritech Precision #135D43) */}
-      <View
-        style={[
-          styles.topHeaderBar,
-          {
-            paddingTop: Math.max(insets.top, Platform.OS === 'ios' ? 44 : 24) + 8,
-          },
-        ]}
-      >
-        <View style={styles.topHeaderLeft}>
-          <View style={styles.headerBackCircle}>
-            <MaterialCommunityIcons
-              name="leaf"
-              size={20}
-              color="#6CF8BB"
-            />
-          </View>
-          <Text style={styles.topHeaderTitle}>Masuk Akun</Text>
-        </View>
-        <View style={styles.topHeaderProfileCircle}>
-          <MaterialCommunityIcons
-            name="account-outline"
-            size={18}
-            color="#FFFFFF"
-          />
-        </View>
-      </View>
+      <StatusBar style="dark" />
 
       <ScrollView
         contentContainerStyle={[
           styles.scrollContent,
           {
-            paddingBottom: Math.max(insets.bottom, 16) + 24,
+            paddingTop: Math.max(insets.top, 24) + 28,
+            paddingBottom: Math.max(insets.bottom, 20) + 24,
           },
         ]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        {/* Brand Hero & Context */}
+        {/* Minimalist Brand Header */}
         <View style={styles.heroSection}>
-          <View style={styles.heroCategoryPill}>
+          <View style={styles.brandMarkBox}>
             <MaterialCommunityIcons
-              name="leaf"
-              size={14}
-              color="#005139"
+              name="sprout"
+              size={22}
+              color={ThemeColors.primary}
             />
-            <Text style={styles.heroCategoryText}>
-              APLIKASI MANAJEMEN TANI CERDAS
-            </Text>
           </View>
-
-          <Text style={styles.headline}>Masuk ke Akun Tani Anda</Text>
+          <Text style={styles.headline}>Selamat datang kembali</Text>
           <Text style={styles.subheadline}>
-            Kelola lahan, pantau jadwal perawatan, dan hitung keuntungan panen
-            harian Anda dengan mudah.
+            Masuk untuk melanjutkan catatan lahan dan panen Anda.
           </Text>
         </View>
 
-        {/* Hardware Security Indicator Badge */}
-        <View style={styles.securityCard}>
-          <View style={styles.securityIconBox}>
-            <MaterialCommunityIcons
-              name="shield-check"
-              size={19}
-              color="#005139"
-            />
-          </View>
-          <View style={styles.securityTextCol}>
-            <Text style={styles.securityTitle}>
-              PENYIMPANAN AMAN TERVERIFIKASI
-            </Text>
-            <Text style={styles.securitySubtitle} numberOfLines={1}>
-              {isSecureHardwareAvailable
-                ? 'Hardware Keystore / Keychain Aktif'
-                : 'Enkripsi Sesi Lokal Terproteksi'}
-            </Text>
-          </View>
-          <MaterialCommunityIcons
-            name="lock-check-outline"
-            size={19}
-            color="#006C49"
-          />
-        </View>
-
-        {/* Organic Visual Accent Card (Siklus Tanam) */}
-        <View style={styles.visualBannerCard}>
-          <View style={styles.visualBannerCircle}>
-            <MaterialCommunityIcons
-              name="tractor"
-              size={24}
-              color="#FFFFFF"
-            />
-          </View>
-          <View style={styles.visualBannerTextCol}>
-            <Text style={styles.visualBannerTitle}>Siklus Tanam 2026</Text>
-            <Text style={styles.visualBannerSubtitle}>
-              Sinkronisasi data lahan terdistribusi
-            </Text>
-          </View>
-        </View>
-
-        {/* Error Message Alert */}
+        {/* Error Alert */}
         {errorMessage ? (
           <View style={styles.errorContainer} accessibilityRole="alert">
             <MaterialCommunityIcons
@@ -190,11 +116,11 @@ export default function LoginScreen() {
           </View>
         ) : null}
 
-        {/* Form Section */}
+        {/* Form Fields */}
         <View style={styles.formSection}>
           <FormInput
-            label="Alamat Email Petani *"
-            placeholder="contoh: budi.santoso@tani.id"
+            label="Email"
+            placeholder="nama@contoh.com"
             value={email}
             onChangeText={(text) => {
               setEmail(text);
@@ -208,15 +134,15 @@ export default function LoginScreen() {
             leftIcon={
               <MaterialCommunityIcons
                 name="email-outline"
-                size={20}
+                size={19}
                 color={ThemeColors.textMuted}
               />
             }
           />
 
           <FormInput
-            label="Kata Sandi *"
-            placeholder="Masukkan kata sandi akun"
+            label="Kata sandi"
+            placeholder="Masukkan kata sandi"
             value={password}
             onChangeText={(text) => {
               setPassword(text);
@@ -229,7 +155,7 @@ export default function LoginScreen() {
             leftIcon={
               <MaterialCommunityIcons
                 name="lock-outline"
-                size={20}
+                size={19}
                 color={ThemeColors.textMuted}
               />
             }
@@ -240,14 +166,13 @@ export default function LoginScreen() {
               >
                 <MaterialCommunityIcons
                   name={showPassword ? 'eye-off-outline' : 'eye-outline'}
-                  size={20}
+                  size={19}
                   color={ThemeColors.textMuted}
                 />
               </TouchableOpacity>
             }
           />
 
-          {/* Remember & Forgot Password */}
           <View style={styles.rememberForgotRow}>
             <TouchableOpacity
               style={styles.rememberLeft}
@@ -261,109 +186,55 @@ export default function LoginScreen() {
                 ]}
               >
                 {rememberMe && (
-                  <MaterialCommunityIcons
-                    name="check"
-                    size={13}
-                    color="#FFFFFF"
-                  />
+                  <MaterialCommunityIcons name="check" size={12} color="#FFFFFF" />
                 )}
               </View>
-              <Text style={styles.rememberText}>
-                Ingat Saya di Perangkat Ini
-              </Text>
+              <Text style={styles.rememberText}>Ingat saya</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
               onPress={handleForgotPassword}
               activeOpacity={0.75}
             >
-              <Text style={styles.forgotText}>Lupa Kata Sandi?</Text>
+              <Text style={styles.forgotText}>Lupa kata sandi?</Text>
             </TouchableOpacity>
           </View>
 
           <PrimaryButton
-            title="Masuk ke HarianTani"
+            title="Masuk"
             onPress={handleLogin}
             loading={isSubmitting}
-            rightIcon={
-              <MaterialCommunityIcons
-                name="arrow-right"
-                size={18}
-                color="#FFFFFF"
-              />
-            }
-            style={styles.submitButton}
           />
         </View>
 
-        {/* Alternative Access Divider */}
+        {/* Quiet Divider & Biometric Button */}
         <View style={styles.dividerRow}>
           <View style={styles.dividerLine} />
-          <Text style={styles.dividerText}>ATAU AKSES CEPAT</Text>
+          <Text style={styles.dividerText}>atau</Text>
           <View style={styles.dividerLine} />
         </View>
 
-        {/* Quick Access Actions */}
-        <View style={styles.quickAccessCol}>
-          <TouchableOpacity
-            style={styles.quickAccessCardLow}
-            onPress={handleBiometricPrompt}
-            activeOpacity={0.8}
-          >
-            <View style={styles.quickAccessLeft}>
-              <View style={styles.quickIconCircleMint}>
-                <MaterialCommunityIcons
-                  name="fingerprint"
-                  size={18}
-                  color="#005139"
-                />
-              </View>
-              <Text style={styles.quickAccessText} numberOfLines={1}>
-                Masuk dengan Biometrik / Sidik Jari
-              </Text>
-            </View>
+        <SecondaryButton
+          title="Masuk dengan Biometrik"
+          outlined
+          onPress={handleBiometricPrompt}
+          leftIcon={
             <MaterialCommunityIcons
-              name="access-point"
-              size={18}
-              color="#006C49"
+              name="fingerprint"
+              size={19}
+              color={ThemeColors.primary}
             />
-          </TouchableOpacity>
-        </View>
+          }
+        />
 
-        {/* Agronomy Tip Card */}
-        <View style={styles.tipCard}>
-          <View style={styles.tipIconBox}>
-            <MaterialCommunityIcons
-              name="white-balance-sunny"
-              size={16}
-              color="#006C49"
-            />
-          </View>
-          <View style={styles.tipTextCol}>
-            <Text style={styles.tipTitle}>ASISTEN AGRIKULTUR SUKARAJA</Text>
-            <Text style={styles.tipBody}>
-              Suhu rata-rata Sukaraja hari ini 28°C. Data pertanian Anda
-              tersimpan aman dan terenkripsi offline.
-            </Text>
-          </View>
-        </View>
-
-        {/* Register Footer Section */}
+        {/* Register Footer */}
         <View style={styles.registerFooter}>
-          <Text style={styles.registerPrompt}>
-            Belum memiliki akun HarianTani?
-          </Text>
+          <Text style={styles.registerPrompt}>Belum punya akun?</Text>
           <TouchableOpacity
-            style={styles.registerLinkBtn}
             onPress={() => router.push('/(auth)/register')}
             activeOpacity={0.75}
           >
-            <Text style={styles.registerLinkText}>Daftar Akun Petani Baru</Text>
-            <MaterialCommunityIcons
-              name="arrow-top-right"
-              size={16}
-              color="#006C49"
-            />
+            <Text style={styles.registerLinkText}>Daftar sekarang</Text>
           </TouchableOpacity>
         </View>
       </ScrollView>
@@ -374,148 +245,35 @@ export default function LoginScreen() {
 const styles = StyleSheet.create({
   keyboardContainer: {
     flex: 1,
-    backgroundColor: ThemeColors.background,
-  },
-  topHeaderBar: {
-    backgroundColor: '#135D43',
-    paddingTop: Platform.OS === 'ios' ? 50 : 38,
-    paddingBottom: 14,
-    paddingHorizontal: Spacing.margin,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.08,
-    shadowRadius: 4,
-    elevation: 3,
-  },
-  topHeaderLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  headerBackCircle: {
-    width: 38,
-    height: 38,
-    borderRadius: Radius.full,
-    backgroundColor: 'rgba(255, 255, 255, 0.12)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  topHeaderTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#FFFFFF',
-    letterSpacing: -0.2,
-  },
-  topHeaderProfileCircle: {
-    width: 34,
-    height: 34,
-    borderRadius: Radius.full,
-    backgroundColor: '#00442F',
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: '#FFFFFF',
   },
   scrollContent: {
     paddingHorizontal: Spacing.margin,
-    paddingTop: Spacing.lg,
-    paddingBottom: 36,
-    gap: 18,
+    flexGrow: 1,
   },
   heroSection: {
-    gap: 6,
+    marginBottom: 28,
   },
-  heroCategoryPill: {
-    flexDirection: 'row',
+  brandMarkBox: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: ThemeColors.surfaceSageLight,
     alignItems: 'center',
-    alignSelf: 'flex-start',
-    backgroundColor: '#6CF8BB',
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    borderRadius: Radius.full,
-    gap: 5,
-  },
-  heroCategoryText: {
-    fontSize: 10.5,
-    fontWeight: '700',
-    color: '#005139',
-    letterSpacing: 0.5,
+    justifyContent: 'center',
+    marginBottom: 18,
   },
   headline: {
-    fontSize: 24,
+    fontSize: 26,
     fontWeight: '700',
     color: ThemeColors.text,
-    letterSpacing: -0.4,
-    marginTop: 4,
+    letterSpacing: -0.5,
   },
   subheadline: {
-    fontSize: 14,
+    fontSize: 14.5,
     color: ThemeColors.textSecondary,
     lineHeight: 21,
-  },
-  securityCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: ThemeColors.surfaceLow,
-    padding: 13,
-    borderRadius: Radius.md,
-    gap: 10,
-    ...Shadows.subtle,
-  },
-  securityIconBox: {
-    width: 34,
-    height: 34,
-    borderRadius: 9,
-    backgroundColor: '#6CF8BB',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  securityTextCol: {
-    flex: 1,
-  },
-  securityTitle: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#006C49',
-    letterSpacing: 0.4,
-  },
-  securitySubtitle: {
-    fontSize: 12,
-    color: ThemeColors.textSecondary,
-    marginTop: 1,
-  },
-  visualBannerCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: ThemeColors.surfaceHigh,
-    borderRadius: Radius.lg,
-    padding: 16,
-    gap: 14,
-    borderWidth: 1,
-    borderColor: '#DAE2FD',
-  },
-  visualBannerCircle: {
-    width: 48,
-    height: 48,
-    borderRadius: Radius.full,
-    backgroundColor: '#135D43',
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...Shadows.button,
-  },
-  visualBannerTextCol: {
-    flex: 1,
-  },
-  visualBannerTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: ThemeColors.text,
-  },
-  visualBannerSubtitle: {
-    fontSize: 12.5,
-    color: ThemeColors.textSecondary,
-    marginTop: 2,
+    marginTop: 6,
   },
   errorContainer: {
     flexDirection: 'row',
@@ -526,22 +284,23 @@ const styles = StyleSheet.create({
     borderRadius: Radius.md,
     padding: 12,
     gap: 8,
+    marginBottom: 16,
   },
   errorText: {
     flex: 1,
-    fontSize: 12.5,
+    fontSize: 13,
     color: ThemeColors.loss,
-    fontWeight: '600',
+    fontWeight: '500',
   },
   formSection: {
-    marginTop: 2,
+    marginBottom: 4,
   },
   rememberForgotRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     marginTop: -2,
-    marginBottom: 16,
+    marginBottom: 20,
   },
   rememberLeft: {
     flexDirection: 'row',
@@ -553,148 +312,55 @@ const styles = StyleSheet.create({
     height: 18,
     borderRadius: 5,
     borderWidth: 1.5,
-    borderColor: ThemeColors.border,
+    borderColor: '#D1D5DB',
     backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
   },
   checkboxBoxChecked: {
-    backgroundColor: '#135D43',
-    borderColor: '#135D43',
+    backgroundColor: ThemeColors.primary,
+    borderColor: ThemeColors.primary,
   },
   rememberText: {
-    fontSize: 12.5,
-    color: ThemeColors.text,
+    fontSize: 13,
+    color: '#374151',
     fontWeight: '500',
   },
   forgotText: {
-    fontSize: 12,
-    color: '#006C49',
-    fontWeight: '700',
-  },
-  submitButton: {
-    marginTop: 2,
+    fontSize: 13,
+    color: ThemeColors.primary,
+    fontWeight: '600',
   },
   dividerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginVertical: 2,
+    marginVertical: 20,
   },
   dividerLine: {
     flex: 1,
     height: 1,
-    backgroundColor: '#DAE2FD',
+    backgroundColor: ThemeColors.border,
   },
   dividerText: {
     marginHorizontal: 12,
-    fontSize: 10.5,
-    fontWeight: '700',
-    color: ThemeColors.textSecondary,
-    letterSpacing: 0.6,
-  },
-  quickAccessCol: {
-    gap: 10,
-  },
-  quickAccessCardWhite: {
-    height: 48,
-    paddingHorizontal: 14,
-    borderRadius: Radius.md,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: ThemeColors.border,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    ...Shadows.subtle,
-  },
-  quickAccessCardLow: {
-    height: 48,
-    paddingHorizontal: 14,
-    borderRadius: Radius.md,
-    backgroundColor: ThemeColors.surfaceLow,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    ...Shadows.subtle,
-  },
-  quickAccessLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    flex: 1,
-  },
-  quickIconCircleNeutral: {
-    width: 32,
-    height: 32,
-    borderRadius: Radius.full,
-    backgroundColor: '#DAE2FD',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  quickIconCircleMint: {
-    width: 32,
-    height: 32,
-    borderRadius: Radius.full,
-    backgroundColor: '#6CF8BB',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  quickAccessText: {
     fontSize: 12.5,
-    fontWeight: '600',
-    color: ThemeColors.text,
-    flex: 1,
-  },
-  tipCard: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    backgroundColor: ThemeColors.surfaceLow,
-    padding: 15,
-    borderRadius: Radius.lg,
-    gap: 10,
-  },
-  tipIconBox: {
-    width: 28,
-    height: 28,
-    borderRadius: 8,
-    backgroundColor: '#DAE2FD',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 2,
-  },
-  tipTextCol: {
-    flex: 1,
-    gap: 2,
-  },
-  tipTitle: {
-    fontSize: 10.5,
-    fontWeight: '700',
-    color: '#006C49',
-    letterSpacing: 0.5,
-  },
-  tipBody: {
-    fontSize: 12,
-    color: ThemeColors.textSecondary,
-    lineHeight: 18,
+    color: ThemeColors.textMuted,
+    fontWeight: '500',
   },
   registerFooter: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingTop: 4,
-    gap: 4,
-  },
-  registerPrompt: {
-    fontSize: 12.5,
-    color: ThemeColors.textSecondary,
-  },
-  registerLinkBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    justifyContent: 'center',
+    gap: 6,
+    marginTop: 28,
+  },
+  registerPrompt: {
+    fontSize: 14,
+    color: ThemeColors.textSecondary,
   },
   registerLinkText: {
     fontSize: 14,
-    fontWeight: '700',
-    color: '#006C49',
+    fontWeight: '600',
+    color: ThemeColors.primary,
   },
 });

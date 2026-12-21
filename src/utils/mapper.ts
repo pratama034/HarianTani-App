@@ -188,7 +188,6 @@ export function mapModelToPanenDTO(
     satuan: model.satuan.trim() || 'Kg',
     harga_jual: Number(model.hargaJual) || 0,
     selesai: model.isCompleted ?? false,
-    is_completed: model.isCompleted ?? false,
     commodity: model.commodity,
   };
 

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -15,19 +15,24 @@ import {
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Redirect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ApiDiagnosticModal } from '../components/ApiDiagnosticModal';
 import { AppCard } from '../components/AppCard';
 import { FormInput } from '../components/FormInput';
+import { PerformanceMonitorCard } from '../components/PerformanceMonitorCard';
 import { PrimaryButton } from '../components/PrimaryButton';
 import { SecondaryButton } from '../components/SecondaryButton';
-import { Radius, Spacing, ThemeColors } from '../constants/theme';
-import { useAppContext } from '../context/AppContext';
+import { SensorDisplayCard } from '../components/SensorDisplayCard';
+import { FontFamilies, Radius, Shadows, Spacing, ThemeColors } from '../constants/theme';
+import { SimulationScenario, useAppContext } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
+import { useLifecycle } from '../context/LifecycleContext';
 import {
   HarvestUnit,
   PREFERENCES_STORAGE_KEY,
   usePreferences,
 } from '../context/PreferencesContext';
 import { LAST_BACKGROUND_STORAGE_KEY } from '../hooks/useAppLifecycle';
+import { recordRender } from '../utils/perfRegistry';
 
 const HARVEST_UNITS: { value: HarvestUnit; label: string; desc: string }[] = [
   { value: 'Kg', label: 'Kg', desc: 'Kilogram' },
@@ -64,7 +69,7 @@ function getAppStateAccent(state: AppStateStatus): {
 } {
   if (state === 'active') {
     return {
-      dotColor: ThemeColors.primaryLight,
+      dotColor: ThemeColors.primary,
       bgColor: ThemeColors.surfaceSageLight,
       textColor: ThemeColors.primaryDark,
     };
@@ -84,11 +89,44 @@ function getAppStateAccent(state: AppStateStatus): {
 }
 
 export default function ProfilScreen() {
+  recordRender('ProfilScreen');
+
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { user, isAuthenticated, isLoading, updateProfileName, logout } = useAuth();
-  const { appState, lastBackgroundAt, lifecycleLogs, pendingMutationCount } =
-    useAppContext();
+  const { user, isAuthenticated, isLoading, updateProfileName, logout } =
+    useAuth();
+  const { appState, lastBackgroundAt, lifecycleLogs } = useLifecycle();
+  const {
+    pendingMutationCount,
+    lahanList,
+    jadwalList,
+    jurnalList,
+    panenList,
+    apiStatus,
+    statusCode,
+    simulateApiCondition,
+    refetchAll,
+  } = useAppContext();
+  const cachedItemCount =
+    lahanList.length + jadwalList.length + jurnalList.length + panenList.length;
+
+  const { totalLuasText, jurnalBulanIniCount } = useMemo(() => {
+    let totalHa = 0;
+    for (const item of lahanList) {
+      const raw = (item.luas || '').toLowerCase().replace(',', '.');
+      const match = raw.match(/[\d.]+/);
+      if (!match) continue;
+      const val = parseFloat(match[0]);
+      if (isNaN(val)) continue;
+      totalHa += raw.includes('m') ? val / 10000 : val;
+    }
+    const ym = new Date().toISOString().slice(0, 7);
+    const monthCount = jurnalList.filter((j) => j.tanggal.startsWith(ym)).length;
+    return {
+      totalLuasText: totalHa > 0 ? `${totalHa.toFixed(2)} Ha` : '0 Ha',
+      jurnalBulanIniCount: monthCount,
+    };
+  }, [lahanList, jurnalList]);
   const {
     displayName,
     defaultUnit,
@@ -104,13 +142,33 @@ export default function ProfilScreen() {
   const [isResetting, setIsResetting] = useState<boolean>(false);
   const [nameError, setNameError] = useState<string | null>(null);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
+  const [isDiagnosticOpen, setIsDiagnosticOpen] = useState<boolean>(false);
+  const [showDiagnostics, setShowDiagnostics] = useState<boolean>(
+    apiStatus !== 'idle' && apiStatus !== 'success'
+  );
 
   const nameInput = nameDraft ?? displayName;
+
+  const handleCloseDiagnostic = useCallback(() => {
+    setIsDiagnosticOpen(false);
+  }, []);
+
+  const handleSelectScenario = useCallback(
+    (scenario: SimulationScenario) => {
+      setIsDiagnosticOpen(false);
+      void simulateApiCondition(scenario);
+    },
+    [simulateApiCondition]
+  );
+
+  const handleShakeRefresh = useCallback(() => {
+    void refetchAll();
+  }, [refetchAll]);
 
   if (isLoading) {
     return (
       <View style={styles.centerContainer}>
-        <ActivityIndicator size="large" color={ThemeColors.primaryContainer} />
+        <ActivityIndicator size="large" color={ThemeColors.primary} />
       </View>
     );
   }
@@ -146,11 +204,9 @@ export default function ProfilScreen() {
         return;
       }
       setNameDraft(null);
-      setFeedbackMessage(
-        'Nama tampilan berhasil disimpan & langsung tersinkronisasi di Beranda.'
-      );
+      setFeedbackMessage('Nama tampilan berhasil disimpan.');
     } catch {
-      setNameError('Gagal menyimpan nama tampilan. Silakan coba lagi.');
+      setNameError('Gagal menyimpan nama tampilan.');
     } finally {
       setIsSavingName(false);
     }
@@ -159,16 +215,14 @@ export default function ProfilScreen() {
   const handleSelectUnit = async (unit: HarvestUnit) => {
     setFeedbackMessage(null);
     await updatePreferences({ defaultUnit: unit });
-    setFeedbackMessage(`Satuan panen default diperbarui ke "${unit}".`);
+    setFeedbackMessage(`Satuan panen bawaan diubah ke ${unit}.`);
   };
 
   const handleToggleCompactMode = async (enabled: boolean) => {
     setFeedbackMessage(null);
     await updatePreferences({ compactMode: enabled });
     setFeedbackMessage(
-      enabled
-        ? 'Mode Ringkas diaktifkan dan disimpan ke AsyncStorage.'
-        : 'Mode Ringkas dinonaktifkan dan disimpan ke AsyncStorage.'
+      enabled ? 'Mode ringkas diaktifkan.' : 'Mode ringkas dinonaktifkan.'
     );
   };
 
@@ -179,9 +233,7 @@ export default function ProfilScreen() {
     try {
       await resetPreferences();
       setNameDraft(null);
-      setFeedbackMessage(
-        'Preferensi berhasil direset ke nilai awal (key ht_user_preferences dibersihkan).'
-      );
+      setFeedbackMessage('Preferensi dikembalikan ke pengaturan awal.');
     } finally {
       setIsResetting(false);
     }
@@ -206,7 +258,7 @@ export default function ProfilScreen() {
       }
     } else {
       Alert.alert(
-        'Konfirmasi Keluar',
+        'Keluar dari Akun',
         `Apakah Anda yakin ingin keluar dari akun ${activeName}?`,
         [
           { text: 'Batal', style: 'cancel' },
@@ -221,6 +273,14 @@ export default function ProfilScreen() {
       style={styles.flexContainer}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
+      <ApiDiagnosticModal
+        visible={isDiagnosticOpen}
+        apiStatus={apiStatus}
+        statusCode={statusCode}
+        onClose={handleCloseDiagnostic}
+        onSelectScenario={handleSelectScenario}
+      />
+
       <ScrollView
         style={styles.container}
         contentContainerStyle={[
@@ -230,8 +290,8 @@ export default function ProfilScreen() {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        {/* 1. Ringkasan Profil Akun */}
-        <AppCard style={styles.profileCard}>
+        {/* 1. Profile Identity Card V2.0 (borderRadius: 24 + 3-col Stats) */}
+        <View style={styles.profileHeroCard}>
           <View style={styles.profileRow}>
             <View style={styles.avatarCircle}>
               <Text style={styles.avatarText}>{avatarInitials || 'PT'}</Text>
@@ -240,100 +300,51 @@ export default function ProfilScreen() {
               <Text style={styles.profileName} numberOfLines={1}>
                 {activeName}
               </Text>
-              <Text style={styles.profileEmail} numberOfLines={1}>
-                {user?.email || 'petani@hariantani.id'}
+              <Text style={styles.profileGroupText} numberOfLines={1}>
+                Petani HarianTani • {user?.email || 'petani@hariantani.id'}
               </Text>
-              <View style={styles.profileBadgesRow}>
-                <View style={styles.infoBadge}>
-                  <MaterialCommunityIcons
-                    name="scale"
-                    size={12}
-                    color={ThemeColors.primary}
-                  />
-                  <Text style={styles.infoBadgeText}>Satuan: {defaultUnit}</Text>
-                </View>
-                <View style={styles.infoBadge}>
-                  <MaterialCommunityIcons
-                    name="view-compact-outline"
-                    size={12}
-                    color={ThemeColors.primary}
-                  />
-                  <Text style={styles.infoBadgeText}>
-                    {compactMode ? 'Mode Ringkas' : 'Mode Normal'}
-                  </Text>
-                </View>
-              </View>
             </View>
           </View>
-        </AppCard>
 
-        {/* Feedback Banner */}
+          <View style={styles.profileStatsRow}>
+            <View style={styles.profileStatCol}>
+              <Text style={styles.profileStatVal}>{lahanList.length}</Text>
+              <Text style={styles.profileStatLabel}>Lahan Aktif</Text>
+            </View>
+            <View style={styles.profileStatDivider} />
+            <View style={styles.profileStatCol}>
+              <Text style={styles.profileStatVal}>{totalLuasText}</Text>
+              <Text style={styles.profileStatLabel}>Total Luas</Text>
+            </View>
+            <View style={styles.profileStatDivider} />
+            <View style={styles.profileStatCol}>
+              <Text style={styles.profileStatVal}>{jurnalBulanIniCount}</Text>
+              <Text style={styles.profileStatLabel}>Jurnal Bulan Ini</Text>
+            </View>
+          </View>
+        </View>
+
         {feedbackMessage ? (
           <View style={styles.feedbackBanner} accessibilityRole="alert">
             <MaterialCommunityIcons
               name="check-circle-outline"
               size={18}
-              color={ThemeColors.primaryLight}
+              color={ThemeColors.primary}
             />
             <Text style={styles.feedbackText}>{feedbackMessage}</Text>
           </View>
         ) : null}
 
-        {/* 2. Form Edit Nama Tampilan (Global State + Persistence) */}
+        {/* 2. Grup: Perangkat & Lapangan */}
         <View style={styles.sectionBlock}>
-          <Text style={styles.sectionLabel}>IDENTITAS TAMPILAN</Text>
+          <Text style={styles.sectionTitle}>Perangkat & Lapangan</Text>
           <AppCard style={styles.sectionCard}>
-            <Text style={styles.cardTitle}>Edit Nama Tampilan</Text>
+            <Text style={styles.cardTitle}>Satuan panen bawaan</Text>
             <Text style={styles.cardSubtitle}>
-              Perubahan nama langsung diperbarui di Header dan Beranda serta tersimpan
-              otomatis di perangkat.
+              Otomatis dipilih saat mencatat hasil panen baru.
             </Text>
 
-            <FormInput
-              label="Nama Tampilan"
-              placeholder="Contoh: Pak Budi Santoso"
-              value={nameInput}
-              onChangeText={(text) => {
-                setNameDraft(text);
-                if (nameError) setNameError(null);
-              }}
-              error={nameError}
-              editable={!isSavingName}
-              leftIcon={
-                <MaterialCommunityIcons
-                  name="account-edit-outline"
-                  size={19}
-                  color={ThemeColors.textSecondary}
-                />
-              }
-              containerStyle={styles.inputSpacing}
-            />
-
-            <PrimaryButton
-              title="Simpan Nama Tampilan"
-              onPress={() => void handleSaveName()}
-              loading={isSavingName}
-              leftIcon={
-                <MaterialCommunityIcons
-                  name="content-save-outline"
-                  size={18}
-                  color="#FFFFFF"
-                />
-              }
-            />
-          </AppCard>
-        </View>
-
-        {/* 3. Preferensi Aplikasi (Satuan Panen Default & Mode Ringkas) */}
-        <View style={styles.sectionBlock}>
-          <Text style={styles.sectionLabel}>PREFERENSI OPERASIONAL</Text>
-          <AppCard style={styles.sectionCard}>
-            <Text style={styles.cardTitle}>Satuan Panen Default</Text>
-            <Text style={styles.cardSubtitle}>
-              Digunakan otomatis sebagai satuan bawaan pada pencatatan hasil panen.
-            </Text>
-
-            <View style={styles.unitRow}>
+            <View style={styles.unitTrack}>
               {HARVEST_UNITS.map((unit) => {
                 const isSelected = defaultUnit === unit.value;
                 return (
@@ -356,14 +367,6 @@ export default function ProfilScreen() {
                     >
                       {unit.label}
                     </Text>
-                    <Text
-                      style={[
-                        styles.unitOptionDesc,
-                        isSelected && styles.unitOptionDescActive,
-                      ]}
-                    >
-                      {unit.desc}
-                    </Text>
                   </TouchableOpacity>
                 );
               })}
@@ -373,16 +376,18 @@ export default function ProfilScreen() {
 
             <View style={styles.switchRow}>
               <View style={styles.switchTextCol}>
-                <Text style={styles.cardTitle}>Mode Ringkas</Text>
+                <Text style={styles.cardTitle}>Mode ringkas</Text>
                 <Text style={styles.switchSubtitle}>
-                  Mengurangi jarak antar kartu di Beranda agar lebih banyak ringkasan
-                  terlihat dalam satu layar.
+                  Padatkan jarak antar kartu di Beranda.
                 </Text>
               </View>
               <Switch
                 value={compactMode}
                 onValueChange={(val) => void handleToggleCompactMode(val)}
-                trackColor={{ false: '#CBD5E1', true: ThemeColors.primaryLight }}
+                trackColor={{
+                  false: ThemeColors.outlineStrong,
+                  true: ThemeColors.primary,
+                }}
                 thumbColor="#FFFFFF"
                 accessibilityLabel="Aktifkan Mode Ringkas"
               />
@@ -390,147 +395,197 @@ export default function ProfilScreen() {
           </AppCard>
         </View>
 
-        {/* 4. Status Hydration & Reset Preferensi (Pengujian State Persistence) */}
+        {/* 3. Grup: Akun & Data */}
         <View style={styles.sectionBlock}>
-          <Text style={styles.sectionLabel}>STATE PERSISTENCE (ASYNCSTORAGE)</Text>
+          <Text style={styles.sectionTitle}>Akun & Data</Text>
           <AppCard style={styles.sectionCard}>
-            <View style={styles.hydrationStatusBox}>
-              <View
-                style={[
-                  styles.hydrationDot,
-                  {
-                    backgroundColor: isHydrated
-                      ? ThemeColors.primaryLight
-                      : ThemeColors.warning,
-                  },
-                ]}
-              />
-              <View style={styles.hydrationTextCol}>
-                <Text style={styles.hydrationStatusText}>
-                  {isHydrated
-                    ? 'Status Hydration: Data dipulihkan dari AsyncStorage'
-                    : 'Status Hydration: Memulihkan data dari AsyncStorage...'}
-                </Text>
-                <Text style={styles.hydrationMetaText}>
-                  Storage key: {PREFERENCES_STORAGE_KEY} •{' '}
-                  {hasPersistedData
-                    ? 'Preferensi kustom tersimpan persisten'
-                    : 'Menggunakan nilai default bawaan'}
-                </Text>
-              </View>
-            </View>
+            <FormInput
+              label="Nama tampilan"
+              placeholder="Contoh: Budi Santoso"
+              value={nameInput}
+              onChangeText={(text) => {
+                setNameDraft(text);
+                if (nameError) setNameError(null);
+              }}
+              error={nameError}
+              editable={!isSavingName}
+              containerStyle={styles.inputSpacing}
+            />
+
+            <PrimaryButton
+              title="Simpan Nama"
+              onPress={() => void handleSaveName()}
+              loading={isSavingName}
+            />
+
+            <View style={styles.divider} />
 
             <SecondaryButton
-              title={isResetting ? 'Mereset Preferensi...' : 'Reset Preferensi'}
+              title={isResetting ? 'Mereset...' : 'Reset ke Pengaturan Awal'}
               outlined
               disabled={isResetting}
               onPress={() => void handleResetPreferences()}
-              leftIcon={
-                <MaterialCommunityIcons
-                  name="restore"
-                  size={18}
-                  color={ThemeColors.text}
-                />
-              }
             />
           </AppCard>
         </View>
 
-        {/* 5. Panel Bukti App Lifecycle (AppState) untuk Demo Week 12 Task 03 */}
+        {/* 4. Collapsible Academic & Diagnostic Tools */}
         <View style={styles.sectionBlock}>
-          <Text style={styles.sectionLabel}>APP LIFECYCLE (APPSTATE)</Text>
-          <AppCard style={styles.sectionCard}>
-            <View style={styles.lifecycleHeaderRow}>
-              <Text style={styles.cardTitle}>Status App Lifecycle (AppState)</Text>
-              <View
-                style={[
-                  styles.lifecycleStatePill,
-                  { backgroundColor: getAppStateAccent(appState).bgColor },
-                ]}
-              >
-                <View
-                  style={[
-                    styles.lifecycleDot,
-                    { backgroundColor: getAppStateAccent(appState).dotColor },
-                  ]}
+          <TouchableOpacity
+            style={styles.diagnosticToggleCard}
+            onPress={() => setShowDiagnostics((prev) => !prev)}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel="Buka panel diagnostik dan demo perkuliahan"
+          >
+            <View style={styles.diagnosticToggleLeft}>
+              <View style={styles.diagnosticIconBox}>
+                <MaterialCommunityIcons
+                  name="tune-variant"
+                  size={18}
+                  color={ThemeColors.primary}
                 />
-                <Text
-                  style={[
-                    styles.lifecycleStateText,
-                    { color: getAppStateAccent(appState).textColor },
-                  ]}
-                >
-                  {appState}
+              </View>
+              <View style={styles.flexOne}>
+                <Text style={styles.cardTitle}>Diagnostik & Demo Perkuliahan</Text>
+                <Text style={styles.switchSubtitle}>
+                  Simulasi API, lifecycle, sensor akselerometer & performa
                 </Text>
               </View>
             </View>
+            <MaterialCommunityIcons
+              name={showDiagnostics ? 'chevron-up' : 'chevron-down'}
+              size={22}
+              color={ThemeColors.textSecondary}
+            />
+          </TouchableOpacity>
 
-            <View style={styles.lifecycleMetaBox}>
-              <View style={styles.lifecycleMetaRow}>
-                <MaterialCommunityIcons
-                  name="history"
-                  size={15}
-                  color={ThemeColors.textSecondary}
-                />
-                <View style={styles.lifecycleMetaCol}>
-                  <Text style={styles.lifecycleMetaLabel}>
-                    Terakhir masuk background:
-                  </Text>
-                  <Text style={styles.lifecycleMetaValue}>
-                    {formatLifecycleTimestamp(lastBackgroundAt)}
-                  </Text>
-                  <Text style={styles.lifecycleMetaSub}>
-                    Key: {LAST_BACKGROUND_STORAGE_KEY} • Antrean offline:{' '}
-                    {pendingMutationCount}
-                  </Text>
+          {showDiagnostics && (
+            <View style={styles.diagnosticsBody}>
+              {/* API Simulator Shortcut */}
+              <AppCard style={styles.sectionCard}>
+                <View style={styles.diagRowHeader}>
+                  <View style={styles.flexOne}>
+                    <Text style={styles.cardTitle}>Simulator REST API</Text>
+                    <Text style={styles.cardSubtitle}>
+                      Status saat ini: {apiStatus.toUpperCase()}
+                      {statusCode ? ` (${statusCode})` : ''}
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    style={styles.openModalPill}
+                    onPress={() => setIsDiagnosticOpen(true)}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={styles.openModalPillText}>Uji API</Text>
+                  </TouchableOpacity>
                 </View>
-              </View>
-            </View>
+              </AppCard>
 
-            <Text style={styles.lifecycleLogsHeading}>
-              Riwayat Transisi Terakhir ({lifecycleLogs.length}/5)
-            </Text>
-
-            <View style={styles.lifecycleLogList}>
-              {lifecycleLogs.map((entry, idx) => {
-                const accent = getAppStateAccent(entry.state);
-                return (
+              {/* State Persistence (AsyncStorage) */}
+              <AppCard style={styles.sectionCard}>
+                <View style={styles.hydrationStatusBox}>
                   <View
-                    key={`${entry.state}-${entry.time}-${idx}`}
                     style={[
-                      styles.lifecycleLogRow,
-                      idx === lifecycleLogs.length - 1 && styles.lifecycleLogRowLast,
+                      styles.hydrationDot,
+                      {
+                        backgroundColor: isHydrated
+                          ? ThemeColors.primary
+                          : ThemeColors.warning,
+                      },
+                    ]}
+                  />
+                  <View style={styles.hydrationTextCol}>
+                    <Text style={styles.hydrationStatusText}>
+                      {isHydrated
+                        ? 'AsyncStorage: Data preferensi dipulihkan'
+                        : 'AsyncStorage: Memulihkan data...'}
+                    </Text>
+                    <Text style={styles.hydrationMetaText}>
+                      Key: {PREFERENCES_STORAGE_KEY} •{' '}
+                      {hasPersistedData ? 'Tersimpan persisten' : 'Default'}
+                    </Text>
+                  </View>
+                </View>
+              </AppCard>
+
+              {/* App Lifecycle (AppState) */}
+              <AppCard style={styles.sectionCard}>
+                <View style={styles.lifecycleHeaderRow}>
+                  <Text style={styles.cardTitle}>App Lifecycle (AppState)</Text>
+                  <View
+                    style={[
+                      styles.lifecycleStatePill,
+                      { backgroundColor: getAppStateAccent(appState).bgColor },
                     ]}
                   >
-                    <View style={styles.lifecycleLogLeft}>
-                      <View
-                        style={[
-                          styles.lifecycleDot,
-                          { backgroundColor: accent.dotColor },
-                        ]}
-                      />
-                      <Text style={styles.lifecycleLogState}>{entry.state}</Text>
-                      {idx === 0 ? (
-                        <Text style={styles.lifecycleLogLatestTag}>terbaru</Text>
-                      ) : null}
-                    </View>
-                    <Text style={styles.lifecycleLogTime}>{entry.time}</Text>
+                    <View
+                      style={[
+                        styles.lifecycleDot,
+                        { backgroundColor: getAppStateAccent(appState).dotColor },
+                      ]}
+                    />
+                    <Text
+                      style={[
+                        styles.lifecycleStateText,
+                        { color: getAppStateAccent(appState).textColor },
+                      ]}
+                    >
+                      {appState}
+                    </Text>
                   </View>
-                );
-              })}
-            </View>
+                </View>
 
-            <Text style={styles.lifecycleDemoHint}>
-              Tip demo: berpindahlah ke aplikasi lain (background) lalu kembali ke
-              HarianTani-App untuk melihat log transisi dan sinkronisasi foreground
-              secara real-time.
-            </Text>
-          </AppCard>
+                <Text style={styles.lifecycleMetaLabel}>
+                  Terakhir background: {formatLifecycleTimestamp(lastBackgroundAt)}
+                </Text>
+                <Text style={styles.lifecycleMetaSub}>
+                  Key: {LAST_BACKGROUND_STORAGE_KEY} • Antrean offline:{' '}
+                  {pendingMutationCount}
+                </Text>
+
+                <View style={styles.lifecycleLogList}>
+                  {lifecycleLogs.map((entry, idx) => {
+                    const accent = getAppStateAccent(entry.state);
+                    return (
+                      <View
+                        key={`${entry.state}-${entry.time}-${idx}`}
+                        style={[
+                          styles.lifecycleLogRow,
+                          idx === lifecycleLogs.length - 1 &&
+                            styles.lifecycleLogRowLast,
+                        ]}
+                      >
+                        <View style={styles.lifecycleLogLeft}>
+                          <View
+                            style={[
+                              styles.lifecycleDot,
+                              { backgroundColor: accent.dotColor },
+                            ]}
+                          />
+                          <Text style={styles.lifecycleLogState}>
+                            {entry.state}
+                          </Text>
+                        </View>
+                        <Text style={styles.lifecycleLogTime}>{entry.time}</Text>
+                      </View>
+                    );
+                  })}
+                </View>
+              </AppCard>
+
+              {/* Sensor Accelerometer */}
+              <SensorDisplayCard onShakeRefresh={handleShakeRefresh} />
+
+              {/* Performance Monitor */}
+              <PerformanceMonitorCard cachedItemCount={cachedItemCount} />
+            </View>
+          )}
         </View>
 
-        {/* 6. Aksi Keluar Akun */}
+        {/* 5. Logout */}
         <TouchableOpacity
-          style={styles.logoutCardBtn}
+          style={styles.logoutBtn}
           onPress={handleLogout}
           activeOpacity={0.8}
           accessibilityRole="button"
@@ -541,7 +596,7 @@ export default function ProfilScreen() {
             size={18}
             color={ThemeColors.loss}
           />
-          <Text style={styles.logoutCardText}>Keluar dari Akun HarianTani</Text>
+          <Text style={styles.logoutBtnText}>Keluar dari Akun</Text>
         </TouchableOpacity>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -553,24 +608,72 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: ThemeColors.background,
   },
+  flexOne: {
+    flex: 1,
+  },
+  centerContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: ThemeColors.background,
+  },
+  profileHeroCard: {
+    backgroundColor: ThemeColors.surface,
+    borderRadius: Radius.hero,
+    padding: 20,
+    gap: 16,
+    ...Shadows.card,
+  },
+  profileGroupText: {
+    fontSize: 12.5,
+    fontFamily: FontFamilies.bodyRegular,
+    color: ThemeColors.textSecondary,
+    marginTop: 2,
+  },
+  profileStatsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: ThemeColors.surfaceVariant,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: ThemeColors.outline,
+    paddingVertical: 12,
+    paddingHorizontal: 8,
+  },
+  profileStatCol: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 2,
+  },
+  profileStatDivider: {
+    width: 1,
+    height: 28,
+    backgroundColor: ThemeColors.outline,
+  },
+  profileStatVal: {
+    fontSize: 15,
+    fontFamily: FontFamilies.displayBold,
+    fontWeight: '700',
+    color: ThemeColors.text,
+    fontVariant: ['tabular-nums'],
+  },
+  profileStatLabel: {
+    fontSize: 11,
+    fontFamily: FontFamilies.bodyRegular,
+    color: ThemeColors.textSecondary,
+  },
   container: {
     flex: 1,
     backgroundColor: ThemeColors.background,
   },
-  centerContainer: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: ThemeColors.background,
-  },
   scrollContent: {
     paddingHorizontal: Spacing.margin,
-    paddingTop: Spacing.md,
-    gap: 14,
+    paddingTop: 18,
   },
   profileCard: {
     marginVertical: 0,
-    padding: Spacing.md,
+    marginBottom: 20,
+    padding: 16,
   },
   profileRow: {
     flexDirection: 'row',
@@ -578,12 +681,10 @@ const styles = StyleSheet.create({
     gap: 14,
   },
   avatarCircle: {
-    width: 54,
-    height: 54,
-    borderRadius: Radius.full,
+    width: 52,
+    height: 52,
+    borderRadius: 26,
     backgroundColor: ThemeColors.surfaceSageLight,
-    borderWidth: 1,
-    borderColor: '#A7F3D0',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -596,7 +697,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   profileName: {
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: '700',
     color: ThemeColors.text,
   },
@@ -605,113 +706,83 @@ const styles = StyleSheet.create({
     color: ThemeColors.textSecondary,
     marginTop: 2,
   },
-  profileBadgesRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginTop: 8,
-  },
-  infoBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: ThemeColors.surfaceLow,
-    borderWidth: 1,
-    borderColor: ThemeColors.border,
-    borderRadius: Radius.full,
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-  },
-  infoBadgeText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: ThemeColors.textSecondary,
-  },
   feedbackBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
     backgroundColor: ThemeColors.surfaceSageLight,
-    borderWidth: 1,
-    borderColor: '#A7F3D0',
     borderRadius: Radius.md,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    padding: 12,
+    marginBottom: 16,
   },
   feedbackText: {
     flex: 1,
     fontSize: 13,
-    fontWeight: '500',
     color: ThemeColors.primaryDark,
-    lineHeight: 18,
+    fontWeight: '500',
   },
   sectionBlock: {
-    gap: 6,
+    marginBottom: 20,
   },
-  sectionLabel: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: ThemeColors.textSecondary,
-    letterSpacing: 0.6,
-    paddingHorizontal: 2,
-  },
-  sectionCard: {
-    marginVertical: 0,
-    padding: Spacing.md,
-  },
-  cardTitle: {
+  sectionTitle: {
     fontSize: 15,
     fontWeight: '700',
     color: ThemeColors.text,
+    marginBottom: 8,
+  },
+  sectionCard: {
+    marginVertical: 0,
+    padding: 16,
+  },
+  cardTitle: {
+    fontSize: 14.5,
+    fontWeight: '600',
+    color: ThemeColors.text,
   },
   cardSubtitle: {
-    fontSize: 13,
+    fontSize: 12.5,
     color: ThemeColors.textSecondary,
-    marginTop: 4,
-    marginBottom: 14,
-    lineHeight: 19,
+    marginTop: 2,
+    marginBottom: 12,
   },
   inputSpacing: {
     marginBottom: 12,
   },
-  unitRow: {
+  unitTrack: {
     flexDirection: 'row',
-    gap: 8,
+    backgroundColor: ThemeColors.surfaceLow,
+    borderRadius: Radius.md,
+    padding: 4,
+    gap: 4,
   },
   unitOption: {
     flex: 1,
-    borderRadius: Radius.md,
-    borderWidth: 1,
-    borderColor: ThemeColors.border,
-    backgroundColor: '#FFFFFF',
-    paddingVertical: 12,
-    paddingHorizontal: 8,
+    height: 36,
+    borderRadius: 9,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   unitOptionActive: {
-    borderColor: ThemeColors.primaryLight,
-    backgroundColor: ThemeColors.primaryLight,
+    backgroundColor: '#FFFFFF',
+    shadowColor: '#111827',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 2,
+    elevation: 1,
   },
   unitOptionLabel: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: ThemeColors.text,
+    fontSize: 13,
+    fontWeight: '500',
+    color: ThemeColors.textSecondary,
   },
   unitOptionLabelActive: {
-    color: '#FFFFFF',
-  },
-  unitOptionDesc: {
-    fontSize: 11,
-    color: ThemeColors.textSecondary,
-    marginTop: 2,
-  },
-  unitOptionDescActive: {
-    color: 'rgba(255, 255, 255, 0.85)',
+    color: ThemeColors.text,
+    fontWeight: '600',
   },
   divider: {
     height: 1,
     backgroundColor: ThemeColors.border,
-    marginVertical: 16,
+    marginVertical: 14,
   },
   switchRow: {
     flexDirection: 'row',
@@ -723,123 +794,126 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   switchSubtitle: {
-    fontSize: 13,
+    fontSize: 12.5,
     color: ThemeColors.textSecondary,
-    marginTop: 3,
-    lineHeight: 18,
+    marginTop: 2,
+  },
+  diagnosticToggleCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: ThemeColors.border,
+    padding: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  diagnosticToggleLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    flex: 1,
+  },
+  diagnosticIconBox: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: ThemeColors.surfaceSageLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  diagnosticsBody: {
+    marginTop: 10,
+    gap: 12,
+  },
+  diagRowHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  openModalPill: {
+    backgroundColor: ThemeColors.primary,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: Radius.full,
+  },
+  openModalPillText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#FFFFFF',
   },
   hydrationStatusBox: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 10,
-    backgroundColor: ThemeColors.surfaceLow,
-    borderWidth: 1,
-    borderColor: ThemeColors.border,
-    borderRadius: Radius.md,
-    padding: 12,
-    marginBottom: 14,
   },
   hydrationDot: {
-    width: 10,
-    height: 10,
-    borderRadius: Radius.full,
-    marginTop: 4,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    marginTop: 5,
   },
   hydrationTextCol: {
     flex: 1,
   },
   hydrationStatusText: {
     fontSize: 13,
-    fontWeight: '700',
+    fontWeight: '600',
     color: ThemeColors.text,
-    lineHeight: 19,
   },
   hydrationMetaText: {
     fontSize: 12,
     color: ThemeColors.textSecondary,
     marginTop: 2,
-    lineHeight: 17,
   },
   lifecycleHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
-    marginBottom: 12,
+    marginBottom: 10,
   },
   lifecycleStatePill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    borderRadius: Radius.full,
     paddingHorizontal: 10,
     paddingVertical: 4,
-    borderWidth: 1,
-    borderColor: ThemeColors.border,
+    borderRadius: Radius.full,
+    gap: 6,
   },
   lifecycleDot: {
-    width: 8,
-    height: 8,
-    borderRadius: Radius.full,
+    width: 7,
+    height: 7,
+    borderRadius: 4,
   },
   lifecycleStateText: {
-    fontSize: 12,
-    fontWeight: '700',
-    textTransform: 'lowercase',
-  },
-  lifecycleMetaBox: {
-    backgroundColor: ThemeColors.surfaceLow,
-    borderWidth: 1,
-    borderColor: ThemeColors.border,
-    borderRadius: Radius.md,
-    padding: 12,
-    marginBottom: 12,
-  },
-  lifecycleMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 8,
-  },
-  lifecycleMetaCol: {
-    flex: 1,
+    fontSize: 11.5,
+    fontWeight: '600',
   },
   lifecycleMetaLabel: {
-    fontSize: 12,
-    color: ThemeColors.textSecondary,
+    fontSize: 12.5,
+    color: ThemeColors.text,
     fontWeight: '500',
   },
-  lifecycleMetaValue: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: ThemeColors.text,
-    marginTop: 2,
-  },
   lifecycleMetaSub: {
-    fontSize: 11,
+    fontSize: 11.5,
     color: ThemeColors.textSecondary,
-    marginTop: 3,
-  },
-  lifecycleLogsHeading: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: ThemeColors.textSecondary,
-    marginBottom: 8,
+    marginTop: 2,
+    marginBottom: 10,
   },
   lifecycleLogList: {
-    borderWidth: 1,
-    borderColor: ThemeColors.border,
+    backgroundColor: ThemeColors.surfaceLow,
     borderRadius: Radius.md,
-    backgroundColor: '#FFFFFF',
-    overflow: 'hidden',
+    paddingHorizontal: 12,
   },
   lifecycleLogRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 12,
-    paddingVertical: 9,
+    paddingVertical: 8,
     borderBottomWidth: 1,
-    borderBottomColor: ThemeColors.borderLight,
+    borderBottomColor: ThemeColors.border,
   },
   lifecycleLogRowLast: {
     borderBottomWidth: 0,
@@ -850,44 +924,29 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   lifecycleLogState: {
-    fontSize: 13,
-    fontWeight: '600',
+    fontSize: 12.5,
+    fontWeight: '500',
     color: ThemeColors.text,
   },
-  lifecycleLogLatestTag: {
-    fontSize: 10,
-    fontWeight: '600',
-    color: ThemeColors.primaryLight,
-    backgroundColor: ThemeColors.surfaceSageLight,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: Radius.full,
-  },
   lifecycleLogTime: {
-    fontSize: 12,
-    fontWeight: '600',
+    fontSize: 11.5,
     color: ThemeColors.textSecondary,
     fontVariant: ['tabular-nums'],
   },
-  lifecycleDemoHint: {
-    fontSize: 12,
-    color: ThemeColors.textSecondary,
-    marginTop: 10,
-    lineHeight: 17,
-  },
-  logoutCardBtn: {
+  logoutBtn: {
+    height: 48,
+    borderRadius: Radius.md,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#FECACA',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#FECACA',
-    borderRadius: Radius.md,
-    paddingVertical: 14,
+    marginTop: 4,
   },
-  logoutCardText: {
-    fontSize: 14,
+  logoutBtnText: {
+    fontSize: 14.5,
     fontWeight: '600',
     color: ThemeColors.loss,
   },

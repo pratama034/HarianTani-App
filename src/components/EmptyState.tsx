@@ -23,8 +23,8 @@ export function EmptyState({
       <View style={styles.iconCircle}>
         <MaterialCommunityIcons
           name={iconName}
-          size={36}
-          color={ThemeColors.primary}
+          size={24}
+          color={ThemeColors.textSecondary}
         />
       </View>
       <Text style={styles.title}>{title}</Text>
@@ -38,21 +38,21 @@ const styles = StyleSheet.create({
   container: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: Spacing.xl,
-    paddingHorizontal: Spacing.lg,
+    paddingVertical: Spacing.lg + 4,
+    paddingHorizontal: Spacing.md,
   },
   iconCircle: {
-    width: 68,
-    height: 68,
+    width: 52,
+    height: 52,
     borderRadius: Radius.full,
-    backgroundColor: ThemeColors.surfaceTintGreen,
+    backgroundColor: ThemeColors.surfaceLow,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: Spacing.md,
+    marginBottom: 12,
   },
   title: {
-    fontSize: 16,
-    fontWeight: '700',
+    fontSize: 15,
+    fontWeight: '600',
     color: ThemeColors.text,
     textAlign: 'center',
   },
@@ -60,9 +60,9 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: ThemeColors.textSecondary,
     textAlign: 'center',
-    marginTop: Spacing.xs,
-    lineHeight: 18,
-    maxWidth: 280,
+    marginTop: 4,
+    lineHeight: 19,
+    maxWidth: 270,
   },
   actionContainer: {
     marginTop: Spacing.md,

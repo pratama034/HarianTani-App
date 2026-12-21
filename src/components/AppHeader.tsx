@@ -28,7 +28,7 @@ export function AppHeader({
   onBack,
   rightElement,
   style,
-  variant = 'green',
+  variant = 'light',
 }: AppHeaderProps) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -101,15 +101,14 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.sm + 4,
   },
   headerGreen: {
-    backgroundColor: ThemeColors.headerBackground,
-    shadowColor: '#0D631B',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 10,
-    elevation: 4,
+    backgroundColor: ThemeColors.primary,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255, 255, 255, 0.12)',
   },
   headerLight: {
-    backgroundColor: 'rgba(235, 243, 236, 0.95)',
+    backgroundColor: '#FFFFFF',
+    borderBottomWidth: 1,
+    borderBottomColor: ThemeColors.border,
   },
   left: {
     flexDirection: 'row',

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Alert } from 'react-native';
 import { HarvestItem, PanenDTO } from '../types/api';
 import {
@@ -50,18 +50,20 @@ export const useFetchHarvests = (
   const [hasMore, setHasMore] = useState<boolean>(true);
   const [loadingMore, setLoadingMore] = useState<boolean>(false);
 
+  const isMountedRef = useRef<boolean>(true);
+  const refreshAbortRef = useRef<AbortController | null>(null);
+  const loadMoreAbortRef = useRef<AbortController | null>(null);
+
   const fetchHarvests = useCallback(async (signal?: AbortSignal) => {
     try {
       // Coba fetch dari REST API Supabase / PostgREST jika dikonfigurasi dengan paginasi awal (limit 20, created_at desc)
       if (isSupabaseConfigured()) {
         const res = await getLaporanPanen<PanenDTO>({ page: 1, limit: 20 }, { signal });
 
+        if (!isMountedRef.current || signal?.aborted) return;
+
         if (Array.isArray(res)) {
-          if (res.length < 20) {
-            setHasMore(false);
-          } else {
-            setHasMore(true);
-          }
+          setHasMore(res.length >= 20);
           const mapped = res.map((dto) => {
             const panen = mapPanenDTOtoModel(dto);
             return mapPanenToHarvestItem(
@@ -78,9 +80,12 @@ export const useFetchHarvests = (
       // Jika menggunakan mock / endpoint spesifikasi
       try {
         const response = await fetch(API_BASE_URL, { signal });
+        if (!isMountedRef.current || signal?.aborted) return;
         if (response.ok) {
           const result: HarvestItem[] = await response.json();
-          setHarvests(result);
+          if (isMountedRef.current && !signal?.aborted) {
+            setHarvests(result);
+          }
           return;
         }
       } catch (mockErr: any) {
@@ -88,28 +93,41 @@ export const useFetchHarvests = (
         // Pertahankan data terakhir di memori, jangan menginjeksi data dummy
       }
     } catch (err: any) {
-      if (err.name === 'AbortError') {
+      if (err.name === 'AbortError' || signal?.aborted) {
         return;
       }
-      const errorMessage = err.message || 'Terjadi kesalahan jaringan';
-      setError(errorMessage);
+      if (isMountedRef.current) {
+        const errorMessage = err.message || 'Terjadi kesalahan jaringan';
+        setError(errorMessage);
+      }
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (isMountedRef.current && !signal?.aborted) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, []);
 
   /**
-   * Logika dasar pagination untuk onEndReached FlatList (offset/page load)
+   * Logika pagination untuk onEndReached FlatList dengan AbortController cleanup (Week 13)
    */
   const loadMore = useCallback(async () => {
     if (loading || loadingMore || !hasMore || refreshing) return;
     if (!isSupabaseConfigured()) return;
 
+    loadMoreAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadMoreAbortRef.current = controller;
+
     setLoadingMore(true);
     try {
       const nextPage = page + 1;
-      const res = await getLaporanPanen<PanenDTO>({ page: nextPage, limit: 20 });
+      const res = await getLaporanPanen<PanenDTO>(
+        { page: nextPage, limit: 20 },
+        { signal: controller.signal }
+      );
+      if (!isMountedRef.current || controller.signal.aborted) return;
+
       if (Array.isArray(res)) {
         if (res.length < 20) {
           setHasMore(false);
@@ -126,28 +144,39 @@ export const useFetchHarvests = (
           setPage(nextPage);
         }
       }
-    } catch {
+    } catch (err: any) {
+      if (err?.name === 'AbortError') return;
       // Abaikan kegagalan background pagination agar UI tidak terganggu
     } finally {
-      setLoadingMore(false);
+      if (isMountedRef.current && !controller.signal.aborted) {
+        setLoadingMore(false);
+      }
     }
   }, [loading, loadingMore, hasMore, refreshing, page]);
 
   useEffect(() => {
+    isMountedRef.current = true;
     const controller = new AbortController();
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    fetchHarvests(controller.signal);
+    void fetchHarvests(controller.signal);
 
     return () => {
+      isMountedRef.current = false;
       controller.abort();
+      refreshAbortRef.current?.abort();
+      loadMoreAbortRef.current?.abort();
     };
   }, [fetchHarvests]);
 
-  const handleRefresh = () => {
+  const handleRefresh = useCallback(() => {
+    refreshAbortRef.current?.abort();
+    const controller = new AbortController();
+    refreshAbortRef.current = controller;
+
     setError(null);
     setRefreshing(true);
-    fetchHarvests();
-  };
+    void fetchHarvests(controller.signal);
+  }, [fetchHarvests]);
 
   return {
     harvests,
@@ -176,77 +205,82 @@ export const useAddHarvest = (
   options?: UseAddHarvestOptions
 ) => {
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const onSuccessSyncRef = useRef(options?.onSuccessSync);
 
-  const addHarvestRecord = async (
-    commodity: string,
-    weightKg: number,
-    extraMeta?: {
-      idLahan?: string;
-      satuan?: string;
-      hargaJual?: number;
-    }
-  ) => {
-    if (!commodity || weightKg <= 0) {
-      Alert.alert(
-        'Validasi Gagal',
-        'Mohon isi nama komoditas dan berat panen dengan benar.'
-      );
-      return false;
-    }
+  useEffect(() => {
+    onSuccessSyncRef.current = options?.onSuccessSync;
+  }, [options?.onSuccessSync]);
 
-    setIsSubmitting(true);
-    try {
-      const payload: HarvestItem = {
-        id: Date.now().toString(),
-        commodity,
-        weightKg,
-        isCompleted: false,
-        date: new Date().toISOString().split('T')[0],
-        idLahan: extraMeta?.idLahan || '1',
-        satuan: extraMeta?.satuan || 'Kg',
-        hargaJual: extraMeta?.hargaJual || 12000,
-      };
+  const addHarvestRecord = useCallback(
+    async (
+      commodity: string,
+      weightKg: number,
+      extraMeta?: {
+        idLahan?: string;
+        satuan?: string;
+        hargaJual?: number;
+      }
+    ) => {
+      if (!commodity || weightKg <= 0) {
+        Alert.alert(
+          'Validasi Gagal',
+          'Mohon isi nama komoditas dan berat panen dengan benar.'
+        );
+        return false;
+      }
 
-      let createdRecord: HarvestItem = payload;
+      setIsSubmitting(true);
+      try {
+        const payload: HarvestItem = {
+          id: Date.now().toString(),
+          commodity,
+          weightKg,
+          isCompleted: false,
+          date: new Date().toISOString().split('T')[0],
+          idLahan: extraMeta?.idLahan || '1',
+          satuan: extraMeta?.satuan || 'Kg',
+          hargaJual: extraMeta?.hargaJual || 12000,
+        };
 
-      // Jika terhubung ke cloud Supabase, kirim POST ke database
-      if (isSupabaseConfigured()) {
-        try {
-          const res = await apiPost<PanenDTO[]>('/rest/v1/laporan_panen', {
-            id_lahan: payload.idLahan,
-            tanggal: payload.date,
-            jumlah: payload.weightKg,
-            satuan: payload.satuan,
-            harga_jual: payload.hargaJual,
-            selesai: false,
-            is_completed: false,
-            commodity: payload.commodity,
-          });
+        let createdRecord: HarvestItem = payload;
 
-          if (Array.isArray(res) && res[0]) {
-            const inserted = mapPanenDTOtoModel(res[0]);
-            createdRecord = mapPanenToHarvestItem(inserted, payload.commodity);
+        // Jika terhubung ke cloud Supabase, kirim POST ke database
+        if (isSupabaseConfigured()) {
+          try {
+            const res = await apiPost<PanenDTO[]>('/rest/v1/laporan_panen', {
+              id_lahan: payload.idLahan,
+              tanggal: payload.date,
+              jumlah: payload.weightKg,
+              satuan: payload.satuan,
+              harga_jual: payload.hargaJual,
+              selesai: false,
+              commodity: payload.commodity,
+            });
+
+            if (Array.isArray(res) && res[0]) {
+              const inserted = mapPanenDTOtoModel(res[0]);
+              createdRecord = mapPanenToHarvestItem(inserted, payload.commodity);
+            }
+          } catch (apiErr: any) {
+            console.warn('[useAddHarvest] Gagal kirim ke Supabase, simpan ke lokal:', apiErr.message);
           }
-        } catch (apiErr: any) {
-          console.warn('[useAddHarvest] Gagal kirim ke Supabase, simpan ke lokal:', apiErr.message);
         }
-      }
 
-      // Update state lokal secara presisi tanpa memanggil ulang API penuh
-      setHarvests((prevData) => [createdRecord, ...prevData]);
-      if (options?.onSuccessSync) {
-        options.onSuccessSync(createdRecord);
-      }
+        // Update state lokal secara presisi tanpa memanggil ulang API penuh
+        setHarvests((prevData) => [createdRecord, ...prevData]);
+        onSuccessSyncRef.current?.(createdRecord);
 
-      Alert.alert('Sukses', 'Catatan panen berhasil ditambahkan.');
-      return true;
-    } catch (error: any) {
-      Alert.alert('Error', error.message || 'Gagal terhubung ke server.');
-      return false;
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
+        Alert.alert('Sukses', 'Catatan panen berhasil ditambahkan.');
+        return true;
+      } catch (error: any) {
+        Alert.alert('Error', error.message || 'Gagal terhubung ke server.');
+        return false;
+      } finally {
+        setIsSubmitting(false);
+      }
+    },
+    [setHarvests]
+  );
 
   return { addHarvestRecord, isSubmitting };
 };
@@ -260,46 +294,52 @@ export interface UseUpdateHarvestOptions {
 }
 
 export const useUpdateHarvest = (
-  harvests: HarvestItem[],
+  _harvests: HarvestItem[],
   setHarvests: React.Dispatch<React.SetStateAction<HarvestItem[]>>,
   options?: UseUpdateHarvestOptions
 ) => {
-  const toggleHarvestStatus = async (id: string, currentStatus: boolean) => {
-    const nextStatus = !currentStatus;
+  const onStatusUpdatedRef = useRef(options?.onStatusUpdated);
 
-    try {
-      // Jika terhubung ke Supabase, kirim request PATCH parsial
-      if (isSupabaseConfigured() && id.length > 4) {
-        try {
-          await apiPatch<PanenDTO[]>(
-            `/rest/v1/laporan_panen?id=eq.${id}`,
-            {
-              selesai: nextStatus,
-              is_completed: nextStatus,
-            }
-          );
-        } catch (patchErr: any) {
-          console.warn('[useUpdateHarvest] Gagal PATCH ke server:', patchErr.message);
+  useEffect(() => {
+    onStatusUpdatedRef.current = options?.onStatusUpdated;
+  }, [options?.onStatusUpdated]);
+
+  const toggleHarvestStatus = useCallback(
+    async (id: string, currentStatus: boolean) => {
+      const nextStatus = !currentStatus;
+
+      try {
+        // Jika terhubung ke Supabase, kirim request PATCH parsial (berlaku untuk semua ID non-offline, termasuk '1', '2', dst.)
+        if (isSupabaseConfigured() && !id.startsWith('offline_')) {
+          try {
+            await apiPatch<PanenDTO[]>(
+              `/rest/v1/laporan_panen?id=eq.${id}`,
+              {
+                selesai: nextStatus,
+              }
+            );
+          } catch (patchErr: any) {
+            console.warn('[useUpdateHarvest] Gagal PATCH ke server:', patchErr.message);
+          }
         }
-      }
 
-      // Mutation Immutable State: Update item secara presisi hanya setelah server menerima/memproses
-      setHarvests((prevList) =>
-        prevList.map((item) =>
-          item.id === id ? { ...item, isCompleted: nextStatus } : item
-        )
-      );
+        // Mutation Immutable State: Update item secara presisi hanya setelah server menerima/memproses
+        setHarvests((prevList) =>
+          prevList.map((item) =>
+            item.id === id ? { ...item, isCompleted: nextStatus } : item
+          )
+        );
 
-      if (options?.onStatusUpdated) {
-        options.onStatusUpdated(id, nextStatus);
+        onStatusUpdatedRef.current?.(id, nextStatus);
+      } catch (error: any) {
+        // Penanganan Error Jaringan & Server
+        const message =
+          error.message || 'Koneksi bermasalah. Gagal mengubah status panen.';
+        Alert.alert('Kesalahan Pengoperasian', message, [{ text: 'Mengerti' }]);
       }
-    } catch (error: any) {
-      // Penanganan Error Jaringan & Server
-      const message =
-        error.message || 'Koneksi bermasalah. Gagal mengubah status panen.';
-      Alert.alert('Kesalahan Pengoperasian', message, [{ text: 'Mengerti' }]);
-    }
-  };
+    },
+    [setHarvests]
+  );
 
   return { toggleHarvestStatus };
 };

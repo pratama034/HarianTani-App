@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useRef, useState } from 'react';
 import { AppState, AppStateStatus } from 'react-native';
+import { releaseResource, trackResource } from '../utils/perfRegistry';
 
 export const LAST_BACKGROUND_STORAGE_KEY = 'ht_last_background_at';
 const MAX_LIFECYCLE_LOGS = 5;
@@ -135,8 +136,11 @@ export function useAppLifecycle(
       }
     });
 
+    const listenerResId = trackResource('listener', 'app-lifecycle');
+
     return () => {
       subscription.remove();
+      releaseResource('listener', listenerResId);
     };
   }, []);
 

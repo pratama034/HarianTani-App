@@ -1,128 +1,169 @@
 import { Dimensions, Platform, TextStyle, ViewStyle } from 'react-native';
 
 /**
- * Sistem Desain: Modern Agritech Precision (Google Stitch v3)
- * Memadukan ketajaman struktur modern dengan kejelasan organik untuk lapangan pertanian.
+ * Sistem Desain: Clean Daylight & Natural Forest V2.0 (DESIGN_V2.md)
+ * Palet terang yang tenang, garis pembatas tipis 1px (#ECEEEB), bayangan mikro,
+ * dan aksen hijau hutan alami (#1B6B43).
  */
 export const ThemeColors = {
-  // Brand Pine-Emerald & Botanical Mint
-  primary: '#135D43',             // Primary container / main action green (#135D43)
-  primaryDark: '#00442F',         // Deep pine-emerald (#00442F)
-  primaryLight: '#006C49',        // Secondary botanical emerald (#006C49)
-  primaryContainer: '#135D43',
+  // Brand Forest Green & Soft Sage (V2.0)
+  primary: '#1B6B43',
+  primaryDark: '#143324',
+  primaryLight: '#238253',
+  primaryContainer: '#1B6B43',
   onPrimary: '#FFFFFF',
-  onPrimaryContainer: '#8ED4B2',
-  primaryFixed: '#ABF1CF',
-  primaryFixedDim: '#90D5B4',
-  onPrimaryFixed: '#002115',
-  onPrimaryFixedVariant: '#005139',
+  onPrimaryDark: '#FFFFFF',
+  onPrimaryLight: '#FFFFFF',
+  onPrimaryContainer: '#D8EFE2',
+  primaryFixed: '#E6F2EA',
+  primaryFixedDim: '#C6E3D1',
+  onPrimaryFixed: '#103B25',
+  onPrimaryFixedVariant: '#1B6B43',
 
   // Secondary & Accents
-  secondary: '#006C49',
+  secondary: '#1B6B43',
   onSecondary: '#FFFFFF',
-  secondaryFixed: '#6FFBBE',
-  secondaryFixedDim: '#4EDEA3',
-  secondaryContainer: '#6CF8BB',
-  onSecondaryContainer: '#00714D',
-  onSecondaryFixed: '#002113',
-  onSecondaryFixedVariant: '#005236',
-  tertiary: '#353C42',
-  tertiaryContainer: '#4C5359',
+  secondaryFixed: '#E6F2EA',
+  secondaryFixedDim: '#C6E3D1',
+  secondaryContainer: '#E6F2EA',
+  onSecondaryContainer: '#1B6B43',
+  onSecondaryFixed: '#103B25',
+  onSecondaryFixedVariant: '#1B6B43',
+  tertiary: '#374151',
+  tertiaryContainer: '#4B5563',
 
-  // Navigation & Shell (Modern Clean Dark Green Bars)
-  headerBackground: '#0E3E2D',
-  onHeader: '#FFFFFF',
-  onHeaderSubtitle: 'rgba(255, 255, 255, 0.85)',
-  tabBarBackground: '#0E3E2D',
-  tabBarActive: '#ABF1CF',
-  tabBarInactive: 'rgba(255, 255, 255, 0.70)',
-  tabBarActivePill: '#ABF1CF',
-  onTabBarActivePill: '#005139',
+  // Navigation & Shell (Clean Daylight White Bars & Floating Pill)
+  headerBackground: '#FFFFFF',
+  onHeader: '#111827',
+  onHeaderSubtitle: '#6B7280',
+  tabBarBackground: '#FFFFFF',
+  tabBarActive: '#1B6B43',
+  tabBarInactive: '#6B7280',
+  tabBarActivePill: '#1B6B43',
+  onTabBarActivePill: '#FFFFFF',
 
-  // Surfaces & Daylight Canvas (Modern Agritech Precision)
-  background: '#F8FAFC',          // Clean daylight calm canvas
+  // Surfaces & Daylight Canvas (V2.0)
+  background: '#F7F8F6',
+  onBackground: '#111827',
   backgroundLight: '#FFFFFF',
-  surfaceSageLight: '#ECFDF5',    // Emerald-50 soft botanical tint
-  surface: '#FFFFFF',             // Pure white card
-  surfaceLow: '#F1F5F9',
-  surfaceContainer: '#F8FAFC',
-  surfaceHigh: '#E2E8F0',
-  surfaceHighest: '#CBD5E1',
-  surfaceTintGreen: '#D1FAE5',
-  surfaceDarkCard: '#0F172A',     // Slate gelap pekat
+  surfaceSage: '#EEF5F0',
+  onSurfaceSage: '#1B6B43',
+  surfaceSageLight: '#EEF5F0',
+  surface: '#FFFFFF',
+  onSurface: '#111827',
+  surfaceVariant: '#F7F8F6',
+  onSurfaceVariant: '#6B7280',
+  surfaceLow: '#F2F4F1',
+  surfaceContainer: '#F7F8F6',
+  surfaceHigh: '#E6E9E5',
+  surfaceHighest: '#D5DAD4',
+  surfaceTintGreen: '#EEF5F0',
+  surfaceDarkCard: '#143324',
 
-  // Text & Content - Hierarki Tenang
-  text: '#0F172A',                // Judul utama gelap pekat
-  textSecondary: '#64748B',       // Teks sekunder abu-abu redup
-  textMuted: '#94A3B8',           // Muted outline / placeholder
+  // Text & Content
+  text: '#111827',
+  textSecondary: '#6B7280',
+  textMuted: '#9CA3AF',
   onDark: '#FFFFFF',
-  onDarkSecondary: '#94A3B8',
+  onDarkSecondary: '#A7C4B5',
 
-  // Outlines & Borders
-  border: '#E2E8F0',              // Crisp 1px structural slate border
-  borderLight: '#F1F5F9',
-  outlineVariant: '#CBD5E1',
+  // Outlines & Borders (V2.0)
+  outline: '#ECEEEB',
+  outlineStrong: '#D1D5DB',
+  border: '#ECEEEB',
+  borderLight: '#F3F4F2',
+  outlineVariant: '#D1D5DB',
 
-  // Status & Financial Semantics
-  profit: '#006C49',              // Completed / profit / optimal
-  success: '#10B981',
-  loss: '#BA1A1A',                // Cost / expense / error
-  error: '#BA1A1A',
-  errorContainer: '#FFDAD6',
-  onErrorContainer: '#93000A',
-  warning: '#D97706',             // Alert / pending / draft
+  // Status & Financial Semantics (V2.0)
+  profit: '#1B6B43',
+  success: '#1B6B43',
+  loss: '#DC2626',
+  warning: '#D97706',
+  warningContainer: '#FEF3C7',
+  onWarningContainer: '#92400E',
+  error: '#DC2626',
+  errorContainer: '#FEE2E2',
+  onErrorContainer: '#991B1B',
 };
 
 export const Spacing = {
   xs: 4,
   sm: 8,
+  gutterMd: 12,
   md: 16,
+  gutterXl: 20,
   lg: 24,
   xl: 32,
   gutter: 16,
-  margin: 20,
+  margin: 16,
+  bottomClearance: 112,
 };
 
 export const Radius = {
   sm: 8,
   md: 12,
   lg: 16,
+  card: 20,
+  hero: 24,
+  sheetTop: 28,
   xl: 20,
   xxl: 24,
   full: 9999,
 };
 
+export const FontFamilies = {
+  displaySemiBold: 'PlusJakartaSans_600SemiBold',
+  displayBold: 'PlusJakartaSans_700Bold',
+  bodyRegular: 'Inter_400Regular',
+  bodyMedium: 'Inter_500Medium',
+  bodySemiBold: 'Inter_600SemiBold',
+};
+
 export const Typography = {
   fontDisplay: Platform.select({
-    ios: 'Plus Jakarta Sans',
-    android: 'sans-serif-medium',
+    ios: FontFamilies.displayBold,
+    android: FontFamilies.displayBold,
     default: 'Plus Jakarta Sans, sans-serif',
   }),
   fontBody: Platform.select({
-    ios: 'Inter',
-    android: 'sans-serif',
+    ios: FontFamilies.bodyRegular,
+    android: FontFamilies.bodyRegular,
     default: 'Inter, sans-serif',
   }),
 
   displayLg: {
-    fontSize: 28,
+    fontSize: 32,
     fontWeight: '700' as TextStyle['fontWeight'],
-    lineHeight: 36,
+    lineHeight: 38,
     letterSpacing: -0.5,
     color: ThemeColors.text,
   },
   headlineLg: {
     fontSize: 22,
     fontWeight: '700' as TextStyle['fontWeight'],
-    lineHeight: 30,
+    lineHeight: 28,
     letterSpacing: -0.3,
     color: ThemeColors.text,
   },
   headlineMd: {
-    fontSize: 20,
-    fontWeight: '600' as TextStyle['fontWeight'],
-    lineHeight: 28,
+    fontSize: 18,
+    fontWeight: '700' as TextStyle['fontWeight'],
+    lineHeight: 24,
     letterSpacing: -0.2,
+    color: ThemeColors.text,
+  },
+  titleMd: {
+    fontSize: 16,
+    fontWeight: '700' as TextStyle['fontWeight'],
+    lineHeight: 22,
+    letterSpacing: -0.1,
+    color: ThemeColors.text,
+  },
+  titleSm: {
+    fontSize: 14,
+    fontWeight: '600' as TextStyle['fontWeight'],
+    lineHeight: 20,
+    letterSpacing: 0,
     color: ThemeColors.text,
   },
   headlineSm: {
@@ -146,7 +187,7 @@ export const Typography = {
   bodySm: {
     fontSize: 12,
     fontWeight: '400' as TextStyle['fontWeight'],
-    lineHeight: 18,
+    lineHeight: 16,
     color: ThemeColors.textSecondary,
   },
   labelLg: {
@@ -157,15 +198,16 @@ export const Typography = {
   },
   labelMd: {
     fontSize: 12,
-    fontWeight: '500' as TextStyle['fontWeight'],
+    fontWeight: '600' as TextStyle['fontWeight'],
     lineHeight: 16,
+    letterSpacing: 0.1,
     color: ThemeColors.text,
   },
   labelSm: {
     fontSize: 11,
     fontWeight: '600' as TextStyle['fontWeight'],
     lineHeight: 14,
-    letterSpacing: 0.4,
+    letterSpacing: 0.2,
   },
   currencyDisplay: {
     fontSize: 22,
@@ -178,20 +220,53 @@ export const Typography = {
 export const Shadows = {
   card: {
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    elevation: 0,
-    shadowOpacity: 0,
+    borderColor: '#ECEEEB',
+    shadowColor: '#111827',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.04,
+    shadowRadius: 10,
+    elevation: 1,
+  } as ViewStyle,
+  hero: {
+    shadowColor: '#143324',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.18,
+    shadowRadius: 20,
+    elevation: 6,
+  } as ViewStyle,
+  floatingTabBar: {
+    borderWidth: 1,
+    borderColor: '#ECEEEB',
+    shadowColor: '#111827',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.08,
+    shadowRadius: 20,
+    elevation: 8,
+  } as ViewStyle,
+  fab: {
+    shadowColor: '#1B6B43',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.3,
+    shadowRadius: 16,
+    elevation: 6,
+  } as ViewStyle,
+  sheetTop: {
+    shadowColor: '#111827',
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.06,
+    shadowRadius: 20,
+    elevation: 6,
   } as ViewStyle,
   button: {
-    shadowColor: '#0F172A',
+    shadowColor: '#143324',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.08,
-    shadowRadius: 4,
+    shadowRadius: 6,
     elevation: 2,
   } as ViewStyle,
   subtle: {
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: '#ECEEEB',
     elevation: 0,
     shadowOpacity: 0,
   } as ViewStyle,
@@ -209,4 +284,3 @@ export const Layout = {
   isLargeDevice: SCREEN_WIDTH >= 414,
   maxContentWidth: 480,
 };
-

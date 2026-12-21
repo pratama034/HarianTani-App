@@ -1,17 +1,32 @@
 import React, { useEffect, useRef } from 'react';
+import {
+  Inter_400Regular,
+  Inter_500Medium,
+  Inter_600SemiBold,
+} from '@expo-google-fonts/inter';
+import {
+  PlusJakartaSans_600SemiBold,
+  PlusJakartaSans_700Bold,
+} from '@expo-google-fonts/plus-jakarta-sans';
+import { useFonts } from 'expo-font';
 import * as Notifications from 'expo-notifications';
 import { Stack, router, type Href } from 'expo-router';
+import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { LogBox, Platform } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { ThemeColors } from '../constants/theme';
 import { AppProvider } from '../context/AppContext';
 import { AuthProvider, useAuth } from '../context/AuthContext';
+import { LifecycleProvider } from '../context/LifecycleContext';
 import { PreferencesProvider } from '../context/PreferencesContext';
 import {
   initNotificationHandler,
   requestNotificationPermission,
 } from '../services/notifications';
+import { releaseResource, trackResource } from '../utils/perfRegistry';
+
+// Tahan splash screen hingga Google Fonts V2.0 selesai dimuat
+void SplashScreen.preventAutoHideAsync().catch(() => {});
 
 // Inisialisasi notification handler di level root
 initNotificationHandler();
@@ -22,6 +37,8 @@ LogBox.ignoreLogs([
   'Animated: `useNativeDriver` was not specified',
   'Sending `onAnimatedValueUpdate` with no listeners registered',
 ]);
+
+const MAX_HANDLED_NOTIFICATION_IDS = 50;
 
 const VALID_DEEP_LINK_SCREENS = [
   '/(tabs)',
@@ -71,11 +88,16 @@ function NotificationDeepLinkObserver() {
       pendingScreenRef.current = null;
 
       // Beri jeda singkat agar redirect awal index.tsx selesai sebelum push ke tab tujuan
+      const timerResId = trackResource('timer', 'notif-deeplink');
       const timer = setTimeout(() => {
+        releaseResource('timer', timerResId);
         router.push(targetScreen);
       }, 120);
 
-      return () => clearTimeout(timer);
+      return () => {
+        clearTimeout(timer);
+        releaseResource('timer', timerResId);
+      };
     }
   }, [isLoading, isAuthenticated]);
 
@@ -108,6 +130,13 @@ function NotificationDeepLinkObserver() {
       }
 
       if (responseId) {
+        // Batasi ukuran Set agar tidak tumbuh tanpa batas di memori (Week 13 - Task 03)
+        if (handledResponseIdsRef.current.size >= MAX_HANDLED_NOTIFICATION_IDS) {
+          const oldest = handledResponseIdsRef.current.values().next().value;
+          if (oldest) {
+            handledResponseIdsRef.current.delete(oldest);
+          }
+        }
         handledResponseIdsRef.current.add(responseId);
       }
 
@@ -136,17 +165,21 @@ function NotificationDeepLinkObserver() {
           data,
         });
       });
+    const receivedResId = trackResource('listener', 'notif-received');
 
     // 3. Listener saat pengguna mengetuk (tap) notifikasi dari Foreground / Background / Terminated
     const notificationResponseSubscription =
       Notifications.addNotificationResponseReceivedListener((response) => {
         handleNotificationResponse(response);
       });
+    const responseResId = trackResource('listener', 'notif-response');
 
     // Cleanup wajib: bersihkan kedua subscription saat unmount
     return () => {
       notificationReceivedSubscription.remove();
       notificationResponseSubscription.remove();
+      releaseResource('listener', receivedResId);
+      releaseResource('listener', responseResId);
     };
   }, []);
 
@@ -154,37 +187,58 @@ function NotificationDeepLinkObserver() {
 }
 
 export default function RootLayout() {
+  const [fontsLoaded, fontError] = useFonts({
+    PlusJakartaSans_600SemiBold,
+    PlusJakartaSans_700Bold,
+    Inter_400Regular,
+    Inter_500Medium,
+    Inter_600SemiBold,
+  });
+
+  useEffect(() => {
+    if (fontsLoaded || fontError) {
+      void SplashScreen.hideAsync().catch(() => {});
+    }
+  }, [fontsLoaded, fontError]);
+
+  if (!fontsLoaded && !fontError) {
+    return null;
+  }
+
   return (
     <SafeAreaProvider>
       <AuthProvider>
         <PreferencesProvider>
-          <AppProvider>
-            <NotificationDeepLinkObserver />
-            <StatusBar style="dark" />
-            <Stack screenOptions={{ headerShown: false }}>
-              <Stack.Screen name="index" />
-              <Stack.Screen name="onboarding" />
-              <Stack.Screen name="(auth)" />
-              <Stack.Screen name="(tabs)" />
-              <Stack.Screen
-                name="profil"
-                options={{
-                  headerShown: true,
-                  title: 'Profil & Pengaturan',
-                  headerStyle: {
-                    backgroundColor: ThemeColors.headerBackground,
-                  },
-                  headerTintColor: '#FFFFFF',
-                  headerTitleStyle: {
-                    fontWeight: '700',
-                    fontSize: 17,
-                  },
-                  headerBackTitle: 'Kembali',
-                  headerShadowVisible: false,
-                }}
-              />
-            </Stack>
-          </AppProvider>
+          <LifecycleProvider>
+            <AppProvider>
+              <NotificationDeepLinkObserver />
+              <StatusBar style="dark" />
+              <Stack screenOptions={{ headerShown: false }}>
+                <Stack.Screen name="index" />
+                <Stack.Screen name="onboarding" />
+                <Stack.Screen name="(auth)" />
+                <Stack.Screen name="(tabs)" />
+                <Stack.Screen name="lahan/[id]" options={{ headerShown: false }} />
+                <Stack.Screen
+                  name="profil"
+                  options={{
+                    headerShown: true,
+                    title: 'Profil & Pengaturan',
+                    headerStyle: {
+                      backgroundColor: '#FFFFFF',
+                    },
+                    headerTintColor: '#111827',
+                    headerTitleStyle: {
+                      fontWeight: '600',
+                      fontSize: 16,
+                    },
+                    headerBackTitle: 'Kembali',
+                    headerShadowVisible: false,
+                  }}
+                />
+              </Stack>
+            </AppProvider>
+          </LifecycleProvider>
         </PreferencesProvider>
       </AuthProvider>
     </SafeAreaProvider>

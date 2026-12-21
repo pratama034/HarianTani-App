@@ -15,7 +15,7 @@ interface SensorDisplayCardProps {
   isRefreshing?: boolean;
 }
 
-export const SensorDisplayCard: React.FC<SensorDisplayCardProps> = ({
+const SensorDisplayCardInner: React.FC<SensorDisplayCardProps> = ({
   onShakeRefresh,
   isRefreshing = false,
 }) => {
@@ -89,7 +89,7 @@ export const SensorDisplayCard: React.FC<SensorDisplayCardProps> = ({
               styles.pulseDot,
               {
                 backgroundColor: isAvailable
-                  ? '#006C49'
+                  ? ThemeColors.primary
                   : ThemeColors.textMuted,
               },
             ]}
@@ -99,7 +99,7 @@ export const SensorDisplayCard: React.FC<SensorDisplayCardProps> = ({
               styles.sensorToggleText,
               {
                 color: isAvailable
-                  ? '#005139'
+                  ? ThemeColors.primary
                   : ThemeColors.textMuted,
               },
             ]}
@@ -153,10 +153,10 @@ export const SensorDisplayCard: React.FC<SensorDisplayCardProps> = ({
             size={16}
             color={
               shakeDetected
-                ? '#B91C1C'
+                ? ThemeColors.error
                 : isModerate
-                  ? '#B45309'
-                  : '#006C49'
+                  ? ThemeColors.warning
+                  : ThemeColors.primary
             }
           />
           <Text
@@ -221,6 +221,8 @@ export const SensorDisplayCard: React.FC<SensorDisplayCardProps> = ({
   );
 };
 
+export const SensorDisplayCard = React.memo(SensorDisplayCardInner);
+
 const styles = StyleSheet.create({
   card: {
     backgroundColor: '#FFFFFF',
@@ -228,7 +230,7 @@ const styles = StyleSheet.create({
     borderRadius: Radius.lg,
     marginBottom: Spacing.md,
     borderWidth: 1,
-    borderColor: '#A7F3D0',
+    borderColor: ThemeColors.border,
     ...Shadows.card,
   },
   headerRow: {
@@ -248,7 +250,7 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 10,
-    backgroundColor: '#D1FAE5',
+    backgroundColor: ThemeColors.surfaceSage,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -275,12 +277,12 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   sensorActivePill: {
-    backgroundColor: '#ABF1CF',
-    borderColor: '#6EE7B7',
+    backgroundColor: ThemeColors.surfaceSageLight,
+    borderColor: ThemeColors.primaryFixedDim,
   },
   sensorInactivePill: {
-    backgroundColor: '#F8FAFC',
-    borderColor: '#E2E8F0',
+    backgroundColor: ThemeColors.surfaceLow,
+    borderColor: ThemeColors.border,
   },
   pulseDot: {
     width: 6,
@@ -300,12 +302,12 @@ const styles = StyleSheet.create({
   metricBox: {
     flex: 1,
     alignItems: 'center',
-    backgroundColor: '#F8FAFC',
+    backgroundColor: ThemeColors.surfaceVariant,
     paddingVertical: 9,
     paddingHorizontal: 6,
-    borderRadius: 12,
+    borderRadius: Radius.md,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: ThemeColors.outline,
   },
   axisLabel: {
     fontSize: 11,
@@ -332,16 +334,16 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   alertSafe: {
-    backgroundColor: '#ECFDF5',
-    borderColor: '#A7F3D0',
+    backgroundColor: ThemeColors.surfaceSage,
+    borderColor: ThemeColors.primaryFixedDim,
   },
   alertWarning: {
-    backgroundColor: '#FFFBEB',
-    borderColor: '#FDE68A',
+    backgroundColor: ThemeColors.warningContainer,
+    borderColor: ThemeColors.warning,
   },
   alertDanger: {
-    backgroundColor: '#FEF2F2',
-    borderColor: '#FECACA',
+    backgroundColor: ThemeColors.errorContainer,
+    borderColor: ThemeColors.error,
   },
   statusHeaderRow: {
     flexDirection: 'row',
@@ -355,13 +357,13 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   textSafe: {
-    color: '#005139',
+    color: ThemeColors.primaryDark,
   },
   textWarning: {
-    color: '#B45309',
+    color: ThemeColors.onWarningContainer,
   },
   textDanger: {
-    color: '#B91C1C',
+    color: ThemeColors.onErrorContainer,
   },
   forceSubtext: {
     fontSize: 11.5,
@@ -379,7 +381,7 @@ const styles = StyleSheet.create({
     marginTop: 10,
     paddingTop: 9,
     borderTopWidth: 1,
-    borderTopColor: '#F1F5F9',
+    borderTopColor: ThemeColors.outline,
   },
   footerInfoLeft: {
     flexDirection: 'row',
@@ -401,9 +403,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: Radius.full,
-    backgroundColor: '#ECFDF5',
+    backgroundColor: ThemeColors.surfaceSage,
     borderWidth: 1,
-    borderColor: '#A7F3D0',
+    borderColor: ThemeColors.primaryFixedDim,
   },
   simulateButtonText: {
     fontSize: 11,

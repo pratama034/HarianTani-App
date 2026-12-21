@@ -1,5 +1,5 @@
-import React from 'react';
-import { View, StyleSheet, Text, ViewStyle } from 'react-native';
+import React, { useMemo } from 'react';
+import { View, StyleSheet, Text, ViewStyle, Platform } from 'react-native';
 import MapView, { Marker, PROVIDER_DEFAULT } from 'react-native-maps';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Radius } from '../constants/theme';
@@ -18,11 +18,12 @@ const DEFAULT_LATITUDE = -6.9277;
 const DEFAULT_LONGITUDE = 106.9299;
 
 /**
- * Komponen statis visualisasi peta lahan berbasis react-native-maps.
- * Menerapkan prinsip Visual Reduction: mematikan seluruh interaksi sentuh
- * (scrollEnabled, zoomEnabled, pitchEnabled, rotateEnabled) agar peta statis dan UI bersih.
+ * Komponen statis visualisasi peta lahan berbasis react-native-maps (Week 13 Optimized):
+ * - Dibungkus React.memo & useMemo region agar native MapView tidak re-render sia-sia.
+ * - Mengaktifkan liteMode di Android (bitmap statis hemat RAM & GPU dibanding OpenGL penuh).
+ * - Mematikan seluruh interaksi sentuh agar UI bersih & scroll FlatList mulus.
  */
-export function LahanMapView({
+function LahanMapViewInner({
   latitude,
   longitude,
   namaLahan = 'Petak Lahan',
@@ -39,20 +40,32 @@ export function LahanMapView({
       ? longitude
       : DEFAULT_LONGITUDE;
 
-  const initialRegion = {
-    latitude: effectiveLat,
-    longitude: effectiveLon,
-    latitudeDelta: 0.005,
-    longitudeDelta: 0.005,
-  };
+  const initialRegion = useMemo(
+    () => ({
+      latitude: effectiveLat,
+      longitude: effectiveLon,
+      latitudeDelta: 0.005,
+      longitudeDelta: 0.005,
+    }),
+    [effectiveLat, effectiveLon]
+  );
+
+  const markerCoordinate = useMemo(
+    () => ({
+      latitude: effectiveLat,
+      longitude: effectiveLon,
+    }),
+    [effectiveLat, effectiveLon]
+  );
 
   return (
     <View style={[styles.container, { height }, style]}>
       <MapView
+        key={`${effectiveLat.toFixed(4)}_${effectiveLon.toFixed(4)}`}
         provider={PROVIDER_DEFAULT}
         style={styles.map}
         initialRegion={initialRegion}
-        region={initialRegion}
+        liteMode={Platform.OS === 'android'}
         scrollEnabled={false}
         zoomEnabled={false}
         pitchEnabled={false}
@@ -63,19 +76,16 @@ export function LahanMapView({
         toolbarEnabled={false}
       >
         <Marker
-          coordinate={{
-            latitude: effectiveLat,
-            longitude: effectiveLon,
-          }}
+          coordinate={markerCoordinate}
           title={namaLahan}
           description={address || 'Titik Koordinat Lahan Pertanian'}
-          pinColor="#006C49"
+          pinColor="#1B6B43"
         />
       </MapView>
 
       {/* Label Badge Koordinat Overlay */}
       <View style={styles.badgeOverlay}>
-        <MaterialCommunityIcons name="map-marker" size={13} color="#006C49" />
+        <MaterialCommunityIcons name="map-marker" size={12} color="#1B6B43" />
         <Text style={styles.badgeText} numberOfLines={1}>
           {effectiveLat.toFixed(4)}, {effectiveLon.toFixed(4)}
         </Text>
@@ -84,6 +94,8 @@ export function LahanMapView({
   );
 }
 
+export const LahanMapView = React.memo(LahanMapViewInner);
+
 const styles = StyleSheet.create({
   container: {
     width: '100%',
@@ -91,8 +103,8 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     position: 'relative',
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    backgroundColor: '#F1F5F9',
+    borderColor: '#ECEEEB',
+    backgroundColor: '#F2F4F1',
   },
   map: {
     position: 'absolute',
@@ -113,16 +125,11 @@ const styles = StyleSheet.create({
     borderRadius: Radius.full,
     gap: 4,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 2,
-    elevation: 2,
+    borderColor: '#ECEEEB',
   },
   badgeText: {
     fontSize: 10.5,
-    fontWeight: '700',
-    color: '#00442F',
+    fontWeight: '600',
+    color: '#111827',
   },
 });

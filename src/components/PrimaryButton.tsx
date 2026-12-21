@@ -41,7 +41,7 @@ export function PrimaryButton({
         return ThemeColors.loss;
       case 'primary':
       default:
-        return ThemeColors.primaryContainer; // #135D43
+        return ThemeColors.primary;
     }
   };
 
@@ -86,8 +86,8 @@ export function PrimaryButton({
 
 const styles = StyleSheet.create({
   button: {
-    height: 48, // 48px standard per Modern Agritech Precision DESIGN.md
-    borderRadius: Radius.md, // 12px rounded-xl
+    height: 48,
+    borderRadius: Radius.md,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: Spacing.md,
@@ -98,9 +98,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   text: {
-    fontSize: 14,
-    fontWeight: '700',
-    letterSpacing: 0.1,
+    fontSize: 14.5,
+    fontWeight: '600',
+    letterSpacing: -0.1,
   },
   iconLeft: {
     marginRight: Spacing.sm,

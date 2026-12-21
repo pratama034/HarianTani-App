@@ -1,29 +1,37 @@
 import React from 'react';
-import { View, StyleSheet, ViewProps } from 'react-native';
-import { ThemeColors, Radius, Spacing } from '../constants/theme';
+import { StyleSheet, ViewProps } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
+import { Radius, Shadows, ThemeColors } from '../constants/theme';
 
 export type DarkSummaryCardProps = ViewProps;
 
+/**
+ * Executive Profit Hero Card V2.0 (DESIGN_V2.md):
+ * Gradasi hijau hutan (#143324 -> #1B6B43 -> #238253), radius 24px, padding 20px.
+ */
 export function DarkSummaryCard({ style, children, ...props }: DarkSummaryCardProps) {
   return (
-    <View style={[styles.card, style]} {...props}>
+    <LinearGradient
+      colors={[
+        ThemeColors.primaryDark,
+        ThemeColors.primary,
+        ThemeColors.primaryLight,
+      ]}
+      start={{ x: 0, y: 0 }}
+      end={{ x: 1, y: 1 }}
+      style={[styles.card, style]}
+      {...props}
+    >
       {children}
-    </View>
+    </LinearGradient>
   );
 }
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: ThemeColors.surfaceDarkCard, // #00442F Deep Pine-Emerald
-    borderRadius: Radius.lg, // 16px
-    padding: Spacing.lg - 4,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.12)',
-    shadowColor: '#002115',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.14,
-    shadowRadius: 12,
-    elevation: 3,
+    borderRadius: Radius.hero,
+    padding: 20,
     overflow: 'hidden',
+    ...Shadows.hero,
   },
 });

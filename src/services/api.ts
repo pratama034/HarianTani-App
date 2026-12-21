@@ -11,9 +11,10 @@
  */
 
 import { DeviceTokenDTO, LahanDTO } from '../types/api';
+import { releaseResource, trackResource } from '../utils/perfRegistry';
 
-const SUPABASE_URL = process.env.EXPO_PUBLIC_SUPABASE_URL || '';
-const SUPABASE_ANON_KEY = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || '';
+const SUPABASE_URL = (process.env.EXPO_PUBLIC_SUPABASE_URL || '').trim();
+const SUPABASE_ANON_KEY = (process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || '').trim();
 
 // Batas waktu tunggu request dalam milidetik (Slide 6)
 export const DEFAULT_REQUEST_TIMEOUT_MS = 12000;
@@ -93,9 +94,21 @@ export class ApiError extends Error {
  */
 export function isSupabaseConfigured(): boolean {
   if (!SUPABASE_URL || !SUPABASE_ANON_KEY) return false;
+  if (!/^https?:\/\/.+/i.test(SUPABASE_URL)) return false;
   if (SUPABASE_URL.includes('[YOUR_PROJECT_ID]')) return false;
   if (SUPABASE_ANON_KEY.includes('[YOUR_ANON_KEY]')) return false;
   return true;
+}
+
+/**
+ * Mengekstrak hostname dari URL untuk keperluan pesan diagnostik jaringan yang jelas.
+ */
+function extractHost(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return SUPABASE_URL.replace(/^https?:\/\//i, '').split('/')[0] || 'server';
+  }
 }
 
 /**
@@ -134,21 +147,44 @@ export function resolveAuthUrl(endpoint: string): string {
  * Menghasilkan Header standar yang diwajibkan oleh Supabase PostgREST & Auth API.
  * Sesuai Slide 8 & 11 (Pekan 5): Otomatis menyematkan user access token (Bearer Token) jika tersedia.
  */
-export function getStandardHeaders(customHeaders?: HeadersInit): HeadersInit {
+export function getStandardHeaders(
+  customHeaders?: HeadersInit,
+  includeJsonBodyHeaders: boolean = true
+): HeadersInit {
   const bearerToken = activeUserToken || SUPABASE_ANON_KEY;
-
-  return {
+  const baseHeaders: Record<string, string> = {
     apikey: SUPABASE_ANON_KEY,
     Authorization: `Bearer ${bearerToken}`,
-    'Content-Type': 'application/json',
-    Prefer: 'return=representation',
-    ...customHeaders,
+  };
+
+  if (includeJsonBodyHeaders) {
+    baseHeaders['Content-Type'] = 'application/json';
+    baseHeaders.Prefer = 'return=representation';
+  }
+
+  if (customHeaders instanceof Headers) {
+    customHeaders.forEach((value, key) => {
+      baseHeaders[key] = value;
+    });
+    return baseHeaders;
+  }
+
+  if (Array.isArray(customHeaders)) {
+    for (const [key, value] of customHeaders) {
+      baseHeaders[key] = value;
+    }
+    return baseHeaders;
+  }
+
+  return {
+    ...baseHeaders,
+    ...(customHeaders as Record<string, string> | undefined),
   };
 }
 
 /**
  * Helper pembungkus fetch dengan batas waktu (Timeout AbortController)
- * dan deteksi otomatis kondisi offline jaringan.
+ * dan deteksi otomatis kondisi offline jaringan / server Supabase tidak terjangkau.
  * Sesuai Slide 6 & 7 (Pekan 6)
  */
 export async function fetchWithTimeout(
@@ -157,24 +193,33 @@ export async function fetchWithTimeout(
   timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS
 ): Promise<Response> {
   const controller = new AbortController();
+  const reqResourceId = trackResource('request', 'fetch');
+  const timerResourceId = trackResource('timer', 'fetch-timeout');
   const timeoutId = setTimeout(() => {
     controller.abort();
   }, timeoutMs);
 
   let externalAborted = false;
-  if (options?.signal) {
-    if (options.signal.aborted) {
-      externalAborted = true;
-      controller.abort();
-    } else {
-      options.signal.addEventListener('abort', () => {
-        externalAborted = true;
-        controller.abort();
-      });
-    }
-  }
+  let listenerAttached = false;
+  const externalSignal = options?.signal;
+  const onExternalAbort = () => {
+    externalAborted = true;
+    controller.abort();
+  };
 
   try {
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        externalAborted = true;
+        controller.abort();
+      } else if (typeof externalSignal.addEventListener === 'function') {
+        // Hindari opsi { once: true } demi kompatibilitas polyfill AbortSignal di Hermes/RN;
+        // listener selalu dilepas melalui removeEventListener di blok finally.
+        externalSignal.addEventListener('abort', onExternalAbort);
+        listenerAttached = true;
+      }
+    }
+
     const response = await fetch(url, {
       ...options,
       signal: controller.signal,
@@ -182,52 +227,79 @@ export async function fetchWithTimeout(
     return response;
   } catch (err: any) {
     // Jika dibatalkan oleh signal eksternal (misal: component unmount / abort cleanup)
-    if (externalAborted || options?.signal?.aborted) {
+    if (externalAborted || externalSignal?.aborted) {
       const abortErr = new Error('Fetch request dibatalkan: Component unmounted');
       abortErr.name = 'AbortError';
       throw abortErr;
     }
 
+    const rawMessage = String(err?.message || '');
+    const causeCode = String(err?.cause?.code || '');
+    const errMessage = `${rawMessage} ${causeCode}`.toLowerCase();
+    const host = extractHost(url);
+    const diagnosticData = {
+      url,
+      host,
+      originalMessage: rawMessage || 'Unknown fetch error',
+      causeCode: causeCode || undefined,
+    };
+
     // 1. Tangani Timeout Error (Slide 6)
-    if (err.name === 'AbortError' || err.message?.toLowerCase().includes('aborted')) {
+    if (err?.name === 'AbortError' || errMessage.includes('aborted')) {
       throw new ApiError(
         'Waktu permintaan habis (Request Timeout). Server atau jaringan membutuhkan waktu terlalu lama untuk merespons.',
         408,
-        null,
+        diagnosticData,
         'TIMEOUT'
       );
     }
 
-    // 2. Tangani Offline / Network Error (Slide 7)
-    const errMessage = (err.message || '').toLowerCase();
+    // 2. Tangani DNS / Host Supabase tidak ditemukan (mis. project Supabase Free Tier Paused atau URL .env salah)
+    if (
+      errMessage.includes('enotfound') ||
+      errMessage.includes('getaddrinfo') ||
+      errMessage.includes('dns') ||
+      errMessage.includes('unable to resolve host')
+    ) {
+      throw new ApiError(
+        `Server ${host} tidak ditemukan (DNS ENOTFOUND). Pastikan URL di .env benar dan project Supabase tidak dalam status Paused.`,
+        0,
+        diagnosticData,
+        'OFFLINE'
+      );
+    }
+
+    // 3. Tangani Offline / Network Error (Slide 7)
     if (
       errMessage.includes('network request failed') ||
       errMessage.includes('failed to fetch') ||
       errMessage.includes('fetch failed') ||
       errMessage.includes('networkerror') ||
       errMessage.includes('internet') ||
-      errMessage.includes('connection refused') ||
-      errMessage.includes('enotfound') ||
-      errMessage.includes('getaddrinfo') ||
-      errMessage.includes('dns')
+      errMessage.includes('connection refused')
     ) {
       throw new ApiError(
-        'Tidak ada koneksi internet atau server tidak dapat dijangkau. Periksa koneksi data atau Wi-Fi Anda.',
+        `Tidak dapat terhubung ke server (${host}). Periksa koneksi data/Wi-Fi Anda atau pastikan project Supabase aktif (tidak Paused).`,
         0,
-        null,
+        diagnosticData,
         'OFFLINE'
       );
     }
 
-    // 3. Error lainnya
+    // 4. Error lainnya
     throw new ApiError(
-      err.message || 'Terjadi gangguan jaringan saat menghubungi server.',
+      rawMessage || 'Terjadi gangguan jaringan saat menghubungi server.',
       0,
-      null,
+      diagnosticData,
       'UNKNOWN'
     );
   } finally {
     clearTimeout(timeoutId);
+    if (externalSignal && listenerAttached && typeof externalSignal.removeEventListener === 'function') {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
+    releaseResource('timer', timerResourceId);
+    releaseResource('request', reqResourceId);
   }
 }
 
@@ -449,9 +521,9 @@ export async function apiGet<T>(
   const response = await fetchWithTimeout(
     url,
     {
-      method: 'GET',
-      headers: getStandardHeaders(options?.headers),
       ...options,
+      method: 'GET',
+      headers: getStandardHeaders(options?.headers, false),
     },
     timeoutMs
   );
@@ -471,10 +543,10 @@ export async function apiPost<T, B = unknown>(
   const response = await fetchWithTimeout(
     url,
     {
+      ...options,
       method: 'POST',
       headers: getStandardHeaders(options?.headers),
       body: JSON.stringify(body),
-      ...options,
     },
     timeoutMs
   );
@@ -494,10 +566,10 @@ export async function apiPatch<T, B = unknown>(
   const response = await fetchWithTimeout(
     url,
     {
+      ...options,
       method: 'PATCH',
       headers: getStandardHeaders(options?.headers),
       body: JSON.stringify(body),
-      ...options,
     },
     timeoutMs
   );
@@ -516,9 +588,9 @@ export async function apiDelete<T = void>(
   const response = await fetchWithTimeout(
     url,
     {
-      method: 'DELETE',
-      headers: getStandardHeaders(options?.headers),
       ...options,
+      method: 'DELETE',
+      headers: getStandardHeaders(options?.headers, false),
     },
     timeoutMs
   );
