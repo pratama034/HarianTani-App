@@ -11,6 +11,7 @@
  */
 
 import { DeviceTokenDTO, LahanDTO } from '../types/api';
+import { devError, isDebugEnabled } from '../utils/logger';
 import { releaseResource, trackResource } from '../utils/perfRegistry';
 
 const SUPABASE_URL = (process.env.EXPO_PUBLIC_SUPABASE_URL || '').trim();
@@ -320,6 +321,14 @@ async function handleResponse<T>(response: Response): Promise<T> {
     try {
       payload = await response.json();
     } catch {
+      if (response.ok) {
+        throw new ApiError(
+          'Data belum dapat ditampilkan. Format respons server tidak valid.',
+          response.status,
+          null,
+          'UNKNOWN'
+        );
+      }
       payload = null;
     }
   } else {
@@ -336,7 +345,7 @@ async function handleResponse<T>(response: Response): Promise<T> {
       try {
         onUnauthorizedCallback();
       } catch (err) {
-        console.error('[API Interceptor] Gagal memproses onUnauthorized callback:', err);
+        devError('[API Interceptor] Gagal memproses onUnauthorized callback:', err);
       }
     }
 
@@ -365,18 +374,20 @@ async function handleResponse<T>(response: Response): Promise<T> {
       friendlyMessage = 'Layanan server sedang mengalami pemeliharaan atau tidak dapat dijangkau (503 Service Unavailable).';
     }
 
-    if (payload && typeof payload === 'object') {
-      const serverMsg =
-        payload.msg ||
-        payload.message ||
-        payload.error_description ||
-        payload.hint ||
-        payload.details;
-      if (serverMsg) {
-        friendlyMessage = `${friendlyMessage} (${serverMsg})`;
+    if (isDebugEnabled()) {
+      if (payload && typeof payload === 'object') {
+        const serverMsg =
+          payload.msg ||
+          payload.message ||
+          payload.error_description ||
+          payload.hint ||
+          payload.details;
+        if (serverMsg) {
+          friendlyMessage = `${friendlyMessage} (${serverMsg})`;
+        }
+      } else if (typeof payload === 'string' && payload.trim().length > 0) {
+        friendlyMessage = `${friendlyMessage} (${payload.trim()})`;
       }
-    } else if (typeof payload === 'string' && payload.trim().length > 0) {
-      friendlyMessage = `${friendlyMessage} (${payload.trim()})`;
     }
 
     throw new ApiError(friendlyMessage, response.status, payload, 'HTTP_ERROR');

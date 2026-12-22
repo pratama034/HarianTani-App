@@ -32,6 +32,8 @@ import {
   usePreferences,
 } from '../context/PreferencesContext';
 import { LAST_BACKGROUND_STORAGE_KEY } from '../hooks/useAppLifecycle';
+import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
+import { isDebugEnabled } from '../utils/logger';
 import { recordRender } from '../utils/perfRegistry';
 
 const HARVEST_UNITS: { value: HarvestUnit; label: string; desc: string }[] = [
@@ -93,6 +95,7 @@ export default function ProfilScreen() {
 
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { contentMaxWidth } = useResponsiveLayout();
   const { user, isAuthenticated, isLoading, updateProfileName, logout } =
     useAuth();
   const { appState, lastBackgroundAt, lifecycleLogs } = useLifecycle();
@@ -273,19 +276,22 @@ export default function ProfilScreen() {
       style={styles.flexContainer}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <ApiDiagnosticModal
-        visible={isDiagnosticOpen}
-        apiStatus={apiStatus}
-        statusCode={statusCode}
-        onClose={handleCloseDiagnostic}
-        onSelectScenario={handleSelectScenario}
-      />
+      {isDebugEnabled() ? (
+        <ApiDiagnosticModal
+          visible={isDiagnosticOpen}
+          apiStatus={apiStatus}
+          statusCode={statusCode}
+          onClose={handleCloseDiagnostic}
+          onSelectScenario={handleSelectScenario}
+        />
+      ) : null}
 
       <ScrollView
         style={styles.container}
         contentContainerStyle={[
           styles.scrollContent,
           { paddingBottom: Math.max(insets.bottom, 20) + 24 },
+          contentMaxWidth ? { maxWidth: contentMaxWidth, width: '100%', alignSelf: 'center' } : null,
         ]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
@@ -429,7 +435,8 @@ export default function ProfilScreen() {
           </AppCard>
         </View>
 
-        {/* 4. Collapsible Academic & Diagnostic Tools */}
+        {/* 4. Collapsible Academic & Diagnostic Tools (hanya tampil di development / debug build) */}
+        {isDebugEnabled() ? (
         <View style={styles.sectionBlock}>
           <TouchableOpacity
             style={styles.diagnosticToggleCard}
@@ -582,6 +589,7 @@ export default function ProfilScreen() {
             </View>
           )}
         </View>
+        ) : null}
 
         {/* 5. Logout */}
         <TouchableOpacity

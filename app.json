@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "HarianTani-App",
+    "name": "HarianTani",
     "slug": "HarianTani-App",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -8,9 +8,13 @@
     "scheme": "hariantaniapp",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "icon": "./assets/expo.icon"
+      "icon": "./assets/expo.icon",
+      "bundleIdentifier": "com.hariantani.app",
+      "buildNumber": "1"
     },
     "android": {
+      "package": "com.hariantani.app",
+      "versionCode": 1,
       "adaptiveIcon": {
         "backgroundColor": "#1B6B43",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -35,7 +39,13 @@
       ],
       "expo-secure-store",
       "expo-sharing",
-      "expo-notifications"
+      "expo-notifications",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "HarianTani memerlukan akses lokasi untuk memetakan koordinat dan batas geofence lahan Anda."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

@@ -10,10 +10,10 @@ import {
 } from '@expo-google-fonts/plus-jakarta-sans';
 import { useFonts } from 'expo-font';
 import * as Notifications from 'expo-notifications';
-import { Stack, router, type Href } from 'expo-router';
+import { Stack, router, type ErrorBoundaryProps, type Href } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { LogBox, Platform } from 'react-native';
+import { LogBox, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppProvider } from '../context/AppContext';
 import { AuthProvider, useAuth } from '../context/AuthContext';
@@ -23,6 +23,7 @@ import {
   initNotificationHandler,
   requestNotificationPermission,
 } from '../services/notifications';
+import { devLog, isDebugEnabled } from '../utils/logger';
 import { releaseResource, trackResource } from '../utils/perfRegistry';
 
 // Tahan splash screen hingga Google Fonts V2.0 selesai dimuat
@@ -160,7 +161,7 @@ function NotificationDeepLinkObserver() {
     const notificationReceivedSubscription =
       Notifications.addNotificationReceivedListener((notification) => {
         const { title, data } = notification.request.content;
-        console.log('[Notifications] Notifikasi diterima di Foreground:', {
+        devLog('[Notifications] Notifikasi diterima di Foreground:', {
           title,
           data,
         });
@@ -185,6 +186,112 @@ function NotificationDeepLinkObserver() {
 
   return null;
 }
+
+export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
+  return (
+    <View style={errorBoundaryStyles.container} accessibilityRole="alert">
+      <View style={errorBoundaryStyles.card}>
+        <Text style={errorBoundaryStyles.badge}>Pemulihan Aplikasi</Text>
+        <Text style={errorBoundaryStyles.title}>Terjadi kendala tak terduga</Text>
+        <Text style={errorBoundaryStyles.message}>
+          {isDebugEnabled()
+            ? error.message || 'Aplikasi mengalami kesalahan saat memuat layar.'
+            : 'Maaf, terjadi gangguan saat menampilkan halaman ini. Silakan coba lagi atau kembali ke beranda.'}
+        </Text>
+        <TouchableOpacity
+          style={errorBoundaryStyles.primaryButton}
+          onPress={() => void retry()}
+          activeOpacity={0.85}
+          accessibilityRole="button"
+          accessibilityLabel="Coba lagi"
+        >
+          <Text style={errorBoundaryStyles.primaryButtonText}>Coba Lagi</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={errorBoundaryStyles.secondaryButton}
+          onPress={() => router.replace('/(tabs)')}
+          activeOpacity={0.85}
+          accessibilityRole="button"
+          accessibilityLabel="Kembali ke Beranda"
+        >
+          <Text style={errorBoundaryStyles.secondaryButtonText}>Kembali ke Beranda</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+}
+
+const errorBoundaryStyles = StyleSheet.create({
+  container: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+    backgroundColor: '#F5F7F5',
+  },
+  card: {
+    width: '100%',
+    maxWidth: 420,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 24,
+    borderWidth: 1,
+    borderColor: '#E5EAE5',
+    alignItems: 'center',
+  },
+  badge: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#1B6B43',
+    backgroundColor: '#E8F5EE',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
+    marginBottom: 12,
+  },
+  title: {
+    fontSize: 19,
+    fontWeight: '700',
+    color: '#111827',
+    textAlign: 'center',
+    marginBottom: 8,
+  },
+  message: {
+    fontSize: 14,
+    lineHeight: 21,
+    color: '#4B5563',
+    textAlign: 'center',
+    marginBottom: 20,
+  },
+  primaryButton: {
+    width: '100%',
+    minHeight: 46,
+    backgroundColor: '#1B6B43',
+    borderRadius: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  primaryButtonText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  secondaryButton: {
+    width: '100%',
+    minHeight: 44,
+    borderRadius: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#D1D5DB',
+  },
+  secondaryButtonText: {
+    color: '#374151',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+});
 
 export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts({

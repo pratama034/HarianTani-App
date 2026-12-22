@@ -1,4 +1,5 @@
 import Constants from 'expo-constants';
+import { devLog, devWarn } from '../utils/logger';
 import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
 import { AndroidImportance } from 'expo-notifications';
@@ -114,13 +115,13 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
     const isGranted = await requestNotificationPermission();
 
     if (!isGranted) {
-      console.warn('[Notifications] Izin push notification tidak diberikan oleh pengguna.');
+      devWarn('[Notifications] Izin push notification tidak diberikan oleh pengguna.');
       return null;
     }
 
     // 3. Cek apakah aplikasi berjalan di perangkat fisik (bukan Simulator / Emulator)
     if (!Device.isDevice) {
-      console.log(
+      devLog(
         '[Notifications] Push Notification memerlukan perangkat fisik (Device.isDevice = false). Gunakan HP fisik untuk mendapatkan ExponentPushToken.'
       );
       return null;
@@ -138,12 +139,12 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
 
     const expoPushToken = pushTokenResponse.data;
 
-    // Cetak token ke console agar mudah disalin dan diuji (mis. melalui Expo Push Notifications Tool)
-    console.log('[Notifications] ExponentPushToken:', expoPushToken);
+    // Cetak token hanya di mode development/debug agar tidak membocorkan token di production
+    devLog('[Notifications] ExponentPushToken berhasil diperoleh.');
 
     return expoPushToken;
   } catch (err: any) {
-    console.warn(
+    devWarn(
       '[Notifications] Gagal mengambil ExponentPushToken:',
       err?.message || err
     );
