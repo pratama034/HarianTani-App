@@ -82,9 +82,9 @@ export default function DetailLahanScreen() {
     );
   }
 
-  const hst = calculateHstDays(lahan.tanggalTanam, 1);
+  const hst = calculateHstDays(lahan.tanggalTanam, 0);
   const totalCycle = lahan.tanaman.toLowerCase().includes('jagung') ? 95 : 115;
-  const pct = Math.min(100, Math.max(8, Math.round((hst / totalCycle) * 100)));
+  const pct = Math.min(100, Math.max(0, Math.round((hst / totalCycle) * 100)));
   const sisaHari = Math.max(0, totalCycle - hst);
   const hasCoords =
     typeof lahan.latitude === 'number' && typeof lahan.longitude === 'number';

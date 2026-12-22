@@ -242,10 +242,10 @@ export default function BerandaScreen() {
     : 115;
 
   const { hstDays, hstPercent, sisaHari } = useMemo(() => {
-    const days = calculateHstDays(featuredLahan?.tanggalTanam, 1);
+    const days = calculateHstDays(featuredLahan?.tanggalTanam, 0);
     const pct = Math.min(
       100,
-      Math.max(8, Math.round((days / totalCycleDays) * 100))
+      Math.max(0, Math.round((days / totalCycleDays) * 100))
     );
     return {
       hstDays: days,

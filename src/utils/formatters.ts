@@ -57,14 +57,35 @@ export function formatTanggalIndo(tglStr: string): string {
   }
 }
 
-export function calculateHstDays(tanggalTanam?: string, fallbackDays: number = 1): number {
+export function getTodayLocalIso(date: Date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export function calculateHstDays(tanggalTanam?: string, fallbackDays: number = 0): number {
   if (!tanggalTanam) return fallbackDays;
   try {
-    const start = new Date(tanggalTanam);
-    if (isNaN(start.getTime())) return fallbackDays;
-    const diffTime = Math.abs(Date.now() - start.getTime());
-    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-    return isNaN(diffDays) || diffDays <= 0 ? fallbackDays : diffDays;
+    let startMidnight: Date;
+    const isoDateMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(tanggalTanam.trim());
+    if (isoDateMatch) {
+      const year = parseInt(isoDateMatch[1], 10);
+      const month = parseInt(isoDateMatch[2], 10) - 1;
+      const day = parseInt(isoDateMatch[3], 10);
+      startMidnight = new Date(year, month, day);
+    } else {
+      const parsed = new Date(tanggalTanam);
+      if (isNaN(parsed.getTime())) return fallbackDays;
+      startMidnight = new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+    }
+
+    const now = new Date();
+    const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const diffDays = Math.floor(
+      (todayMidnight.getTime() - startMidnight.getTime()) / (1000 * 60 * 60 * 24)
+    );
+    return isNaN(diffDays) || diffDays < 0 ? 0 : diffDays;
   } catch {
     return fallbackDays;
   }

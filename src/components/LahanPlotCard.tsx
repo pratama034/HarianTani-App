@@ -12,10 +12,10 @@ export interface LahanPlotCardProps {
 }
 
 function LahanPlotCardInner({ lahan, onPressDetail }: LahanPlotCardProps) {
-  const hst = calculateHstDays(lahan.tanggalTanam, 1);
+  const hst = calculateHstDays(lahan.tanggalTanam, 0);
   const isCorn = lahan.tanaman.toLowerCase().includes('jagung');
   const totalCycle = isCorn ? 95 : 115;
-  const pct = Math.min(100, Math.max(8, Math.round((hst / totalCycle) * 100)));
+  const pct = Math.min(100, Math.max(0, Math.round((hst / totalCycle) * 100)));
   const hasCoords =
     typeof lahan.latitude === 'number' && typeof lahan.longitude === 'number';
 

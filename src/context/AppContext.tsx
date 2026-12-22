@@ -94,6 +94,87 @@ export type AppContextType = {
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
+const LAHAN_LBS_META_STORAGE_KEY = '@hariantani_lahan_lbs_meta_v1';
+
+interface LocalLahanLbsMeta {
+  latitude?: number | null;
+  longitude?: number | null;
+  address?: string | null;
+}
+
+type LocalLahanLbsMetaMap = Record<string, LocalLahanLbsMeta>;
+
+async function loadLahanLbsMetaMap(): Promise<LocalLahanLbsMetaMap> {
+  try {
+    const raw = await AsyncStorage.getItem(LAHAN_LBS_META_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object'
+      ? (parsed as LocalLahanLbsMetaMap)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+async function saveLahanLbsMeta(
+  id: string,
+  meta: LocalLahanLbsMeta
+): Promise<void> {
+  if (!id) return;
+  const hasAny =
+    typeof meta.latitude === 'number' ||
+    typeof meta.longitude === 'number' ||
+    (typeof meta.address === 'string' && meta.address.trim().length > 0);
+  if (!hasAny) return;
+  try {
+    const current = await loadLahanLbsMetaMap();
+    current[id] = { ...(current[id] || {}), ...meta };
+    await AsyncStorage.setItem(
+      LAHAN_LBS_META_STORAGE_KEY,
+      JSON.stringify(current)
+    );
+  } catch {
+    // Abaikan jika AsyncStorage tidak tersedia
+  }
+}
+
+function mapLahanListWithLbsMeta(
+  dtoList: unknown,
+  metaMap: LocalLahanLbsMetaMap
+): Lahan[] {
+  if (!Array.isArray(dtoList)) return [];
+  return (dtoList as LahanDTO[]).map((dto) => {
+    const model = mapLahanDTOtoModel(dto);
+    const cached = model.id ? metaMap[model.id] : undefined;
+    return {
+      ...model,
+      latitude: model.latitude ?? cached?.latitude ?? null,
+      longitude: model.longitude ?? cached?.longitude ?? null,
+      address: model.address || cached?.address || null,
+    };
+  });
+}
+
+function isNetworkOrOfflineError(err: any): boolean {
+  if (
+    err?.errorType === 'OFFLINE' ||
+    err?.errorType === 'TIMEOUT' ||
+    err?.status === 0
+  ) {
+    return true;
+  }
+  const msg = String(err?.message || '').toLowerCase();
+  return (
+    msg.includes('network') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('internet') ||
+    msg.includes('offline') ||
+    msg.includes('timeout') ||
+    msg.includes('enotfound')
+  );
+}
+
 export const AppProvider = ({ children }: { children: ReactNode }) => {
   const { registerForegroundListener } = useLifecycleActions();
 
@@ -212,14 +293,15 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
         setPendingMutationCount(remaining);
       }
       if (res.successCount > 0 && isMountedRef.current) {
-        const [lahanRes, jadwalRes, jurnalRes, panenRes] = await Promise.all([
+        const [lahanRes, jadwalRes, jurnalRes, panenRes, lbsMetaMap] = await Promise.all([
           apiGet<LahanDTO[]>('/rest/v1/lahan?select=*'),
           apiGet<JadwalDTO[]>('/rest/v1/jadwal_perawatan?select=*'),
           getJurnalLapangan<JurnalDTO>({ limit: 20 }),
           getLaporanPanen<PanenDTO>({ limit: 20 }),
+          loadLahanLbsMetaMap(),
         ]);
         if (isMountedRef.current) {
-          setLahanList(Array.isArray(lahanRes) ? lahanRes.map(mapLahanDTOtoModel) : []);
+          setLahanList(mapLahanListWithLbsMeta(lahanRes, lbsMetaMap));
           setJadwalList(Array.isArray(jadwalRes) ? jadwalRes.map(mapJadwalDTOtoModel) : []);
           setJurnalList(Array.isArray(jurnalRes) ? jurnalRes.map(mapJurnalDTOtoModel) : []);
           setPanenList(Array.isArray(panenRes) ? panenRes.map(mapPanenDTOtoModel) : []);
@@ -291,17 +373,34 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     }
 
     try {
+      // Sinkronkan antrean mutasi offline TERLEBIH DAHULU sebelum GET agar data baru tidak hilang saat refresh
+      try {
+        const pendingBeforeFetch = await getPendingMutationCount();
+        if (pendingBeforeFetch > 0) {
+          await processMutationQueue();
+          const remainingAfterSync = await getPendingMutationCount();
+          if (isMountedRef.current) {
+            setPendingMutationCount(remainingAfterSync);
+          }
+        }
+      } catch {
+        // Lanjut mengambil data server terbaru
+      }
+
+      if (!isMountedRef.current || controller.signal.aborted) return;
+
       const requestOpts: RequestInit = { signal: controller.signal };
-      const [lahanRes, jadwalRes, jurnalRes, panenRes] = await Promise.all([
+      const [lahanRes, jadwalRes, jurnalRes, panenRes, lbsMetaMap] = await Promise.all([
         apiGet<LahanDTO[]>('/rest/v1/lahan?select=*', requestOpts),
         apiGet<JadwalDTO[]>('/rest/v1/jadwal_perawatan?select=*', requestOpts),
         getJurnalLapangan<JurnalDTO>({ limit: 20 }, requestOpts),
         getLaporanPanen<PanenDTO>({ limit: 20 }, requestOpts),
+        loadLahanLbsMetaMap(),
       ]);
 
       if (!isMountedRef.current || controller.signal.aborted) return;
 
-      setLahanList(Array.isArray(lahanRes) ? lahanRes.map(mapLahanDTOtoModel) : []);
+      setLahanList(mapLahanListWithLbsMeta(lahanRes, lbsMetaMap));
       setJadwalList(Array.isArray(jadwalRes) ? jadwalRes.map(mapJadwalDTOtoModel) : []);
       setJurnalList(Array.isArray(jurnalRes) ? jurnalRes.map(mapJurnalDTOtoModel) : []);
       setPanenList(Array.isArray(panenRes) ? panenRes.map(mapPanenDTOtoModel) : []);
@@ -313,9 +412,6 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       setErrorType(null);
       setHasMoreJurnal(Array.isArray(jurnalRes) ? jurnalRes.length >= 20 : false);
       setJurnalPage(1);
-
-      // Sinkronkan antrean mutasi offline hanya setelah koneksi cloud terkonfirmasi aktif
-      void syncOfflineMutations();
     } catch (err: any) {
       if (err?.name === 'AbortError' || controller.signal.aborted) return;
       if (isMountedRef.current) {
@@ -327,7 +423,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
         setIsLoading(false);
       }
     }
-  }, [applyErrorState, syncOfflineMutations]);
+  }, [applyErrorState]);
 
   /**
    * Logika paginasi Supabase untuk memuat data jurnal berikutnya (onEndReached)
@@ -476,16 +572,32 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       try {
         setApiStatus('loading');
 
+        try {
+          const pendingBeforeFetch = await getPendingMutationCount();
+          if (pendingBeforeFetch > 0) {
+            await processMutationQueue();
+            const remainingAfterSync = await getPendingMutationCount();
+            if (isMountedRef.current) {
+              setPendingMutationCount(remainingAfterSync);
+            }
+          }
+        } catch {
+          // Lanjut mengambil data awal dari cloud
+        }
+
+        if (!isMountedRef.current || controller.signal.aborted) return;
+
         const requestOpts: RequestInit = { signal: controller.signal };
-        const [lahanRes, jadwalRes, jurnalRes, panenRes] = await Promise.all([
+        const [lahanRes, jadwalRes, jurnalRes, panenRes, lbsMetaMap] = await Promise.all([
           apiGet<LahanDTO[]>('/rest/v1/lahan?select=*', requestOpts),
           apiGet<JadwalDTO[]>('/rest/v1/jadwal_perawatan?select=*', requestOpts),
           getJurnalLapangan<JurnalDTO>({ limit: 20 }, requestOpts),
           getLaporanPanen<PanenDTO>({ limit: 20 }, requestOpts),
+          loadLahanLbsMetaMap(),
         ]);
 
         if (isMountedRef.current && !controller.signal.aborted) {
-          setLahanList(Array.isArray(lahanRes) ? lahanRes.map(mapLahanDTOtoModel) : []);
+          setLahanList(mapLahanListWithLbsMeta(lahanRes, lbsMetaMap));
           setJadwalList(Array.isArray(jadwalRes) ? jadwalRes.map(mapJadwalDTOtoModel) : []);
           setJurnalList(Array.isArray(jurnalRes) ? jurnalRes.map(mapJurnalDTOtoModel) : []);
           setPanenList(Array.isArray(panenRes) ? panenRes.map(mapPanenDTOtoModel) : []);
@@ -496,9 +608,6 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
           setStatusCode(200);
           setError(null);
           setErrorType(null);
-
-          // Sinkronkan mutasi offline yang tertunda hanya setelah koneksi cloud terkonfirmasi aktif
-          void syncOfflineMutations();
         }
       } catch (err: any) {
         if (err?.name === 'AbortError' || controller.signal.aborted) return;
@@ -522,7 +631,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       loadMoreJurnalAbortRef.current?.abort();
       clearSimTimer();
     };
-  }, [applyErrorState, syncOfflineMutations, clearSimTimer]);
+  }, [applyErrorState, clearSimTimer]);
 
   /**
    * Membersihkan seluruh data cache lokal AsyncStorage dan mereset memori state AppContext
@@ -546,86 +655,106 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   }, []);
 
   /**
-   * Menambahkan Lahan Baru (POST /rest/v1/lahan) dengan Penanganan Error dan Offline Mutation Queue
+   * Menambahkan Lahan Baru (POST /rest/v1/lahan) dengan Penanganan Error,
+   * fallback kolom inti (jika tabel Supabase belum punya kolom LBS), cache metadata LBS lokal,
+   * dan Offline Mutation Queue khusus untuk kegagalan jaringan/offline.
    */
   const addLahan = useCallback(async (lahanData: Omit<Lahan, 'id'>) => {
     const dto = mapModelToLahanDTO(lahanData);
+    const coreDto: LahanDTO = {
+      nama: dto.nama,
+      luas: dto.luas,
+      tanaman: dto.tanaman,
+      tanggal_tanam: dto.tanggal_tanam,
+    };
 
-    if (isSupabaseConfigured() && isCloudConnectedRef.current) {
+    if (!isSupabaseConfigured()) {
+      throw new Error(
+        'Konfigurasi kredensial Supabase belum disetel di .env sehingga lahan tidak dapat disimpan.'
+      );
+    }
+
+    try {
+      let insertedDto: LahanDTO | null = null;
       try {
-        let insertedDto: LahanDTO | null = null;
-        try {
-          const res = await apiPost<LahanDTO[] | LahanDTO>('/rest/v1/lahan', dto);
-          insertedDto = Array.isArray(res) ? res[0] : res;
-        } catch (postErr: any) {
-          const errMsg = String(postErr?.message || postErr?.data?.message || '').toLowerCase();
-          const isSchemaError =
-            errMsg.includes('pgrst204') ||
-            errMsg.includes('schema cache') ||
-            errMsg.includes('column') ||
-            postErr?.status === 400;
+        const res = await apiPost<LahanDTO[] | LahanDTO>('/rest/v1/lahan', dto);
+        insertedDto = Array.isArray(res) ? res[0] : res;
+      } catch (postErr: any) {
+        const errMsg = String(
+          postErr?.message || postErr?.data?.message || ''
+        ).toLowerCase();
+        const errCode = String(postErr?.data?.code || '').toLowerCase();
+        const isSchemaError =
+          errCode === 'pgrst204' ||
+          errCode === '42703' ||
+          errMsg.includes('pgrst204') ||
+          errMsg.includes('42703') ||
+          errMsg.includes('schema cache') ||
+          errMsg.includes('column') ||
+          postErr?.status === 400;
 
-          if (isSchemaError && (dto.latitude !== undefined || dto.longitude !== undefined || dto.address !== undefined)) {
-            const coreDto: LahanDTO = {
-              nama: dto.nama,
-              luas: dto.luas,
-              tanaman: dto.tanaman,
-              tanggal_tanam: dto.tanggal_tanam,
-            };
-            const retryRes = await apiPost<LahanDTO[] | LahanDTO>('/rest/v1/lahan', coreDto);
-            insertedDto = Array.isArray(retryRes) ? retryRes[0] : retryRes;
-          } else {
-            throw postErr;
-          }
+        if (
+          isSchemaError &&
+          (dto.latitude !== undefined ||
+            dto.longitude !== undefined ||
+            dto.address !== undefined)
+        ) {
+          const retryRes = await apiPost<LahanDTO[] | LahanDTO>(
+            '/rest/v1/lahan',
+            coreDto
+          );
+          insertedDto = Array.isArray(retryRes) ? retryRes[0] : retryRes;
+        } else {
+          throw postErr;
         }
+      }
 
-        if (insertedDto) {
-          const newLahan: Lahan = {
-            ...mapLahanDTOtoModel(insertedDto),
-            latitude: lahanData.latitude ?? null,
-            longitude: lahanData.longitude ?? null,
-            address: lahanData.address ?? null,
-          };
-          setLahanList((prev) => [...prev, newLahan]);
-          return;
-        }
-      } catch (err: any) {
-        console.warn('[AppContext] Gagal simpan ke cloud, enqueue ke antrean mutasi offline:', err.message);
-        const queuePayload: LahanDTO = {
-          nama: dto.nama,
-          luas: dto.luas,
-          tanaman: dto.tanaman,
-          tanggal_tanam: dto.tanggal_tanam,
+      if (insertedDto) {
+        const mapped = mapLahanDTOtoModel(insertedDto);
+        const newLahan: Lahan = {
+          ...mapped,
+          latitude: mapped.latitude ?? lahanData.latitude ?? null,
+          longitude: mapped.longitude ?? lahanData.longitude ?? null,
+          address: mapped.address || lahanData.address || null,
         };
+        await saveLahanLbsMeta(newLahan.id, {
+          latitude: newLahan.latitude,
+          longitude: newLahan.longitude,
+          address: newLahan.address,
+        });
+        setIsCloudConnected(true);
+        setLahanList((prev) => [...prev, newLahan]);
+        return;
+      }
+
+      throw new Error(
+        'Server tidak mengembalikan data lahan yang baru disimpan. Silakan coba lagi.'
+      );
+    } catch (err: any) {
+      if (isNetworkOrOfflineError(err)) {
+        console.warn(
+          '[AppContext] Offline saat simpan lahan, enqueue ke antrean mutasi offline:',
+          err?.message
+        );
         await enqueueMutation({
           endpoint: '/rest/v1/lahan',
           method: 'POST',
-          payload: queuePayload,
+          payload: coreDto,
         });
         const count = await getPendingMutationCount();
         setPendingMutationCount(count);
-      }
-    } else {
-      const queuePayload: LahanDTO = {
-        nama: dto.nama,
-        luas: dto.luas,
-        tanaman: dto.tanaman,
-        tanggal_tanam: dto.tanggal_tanam,
-      };
-      await enqueueMutation({
-        endpoint: '/rest/v1/lahan',
-        method: 'POST',
-        payload: queuePayload,
-      });
-      const count = await getPendingMutationCount();
-      setPendingMutationCount(count);
-    }
 
-    const newLahan: Lahan = {
-      ...lahanData,
-      id: `offline_${Date.now()}`,
-    };
-    setLahanList((prev) => [...prev, newLahan]);
+        const offlineLahan: Lahan = {
+          ...lahanData,
+          id: `offline_${Date.now()}`,
+        };
+        setLahanList((prev) => [...prev, offlineLahan]);
+        return;
+      }
+
+      // Error non-jaringan (mis. 401/403 RLS/500): lempar ke UI agar user tahu dan tidak kehilangan data diam-diam
+      throw err;
+    }
   }, []);
 
   /**

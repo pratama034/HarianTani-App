@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -9,7 +9,6 @@ import {
   TextInput,
   RefreshControl,
   ActivityIndicator,
-  KeyboardAvoidingView,
   Platform,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
@@ -25,9 +24,15 @@ import {
 } from '../../constants/theme';
 import { Lahan, useAppContext } from '../../context/AppContext';
 import { useLocationPermission } from '../../hooks/useLocationPermission';
-import { fetchAddressFromCoords } from '../../utils/location';
+import {
+  fetchAddressFromCoords,
+  fetchCoordsFromAddress,
+} from '../../utils/location';
+import { getTodayLocalIso } from '../../utils/formatters';
 import { recordRender } from '../../utils/perfRegistry';
 import { LahanPlotCard } from '../../components/LahanPlotCard';
+import { LahanMapView } from '../../components/LahanMapView';
+import { LocationPickerModal } from '../../components/LocationPickerModal';
 import { AppCard } from '../../components/AppCard';
 import { FormModal } from '../../components/FormModal';
 import { FormInput } from '../../components/FormInput';
@@ -89,9 +94,103 @@ export default function LahanScreen() {
   const [longitude, setLongitude] = useState<number | null>(null);
   const [address, setAddress] = useState<string>('');
   const [isLocating, setIsLocating] = useState<boolean>(false);
+  const [isGeocodingAddress, setIsGeocodingAddress] = useState<boolean>(false);
+  const [geocodeStatusText, setGeocodeStatusText] = useState<string | null>(
+    null
+  );
+  const [isMapPickerOpen, setIsMapPickerOpen] = useState<boolean>(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+
+  // Cegah auto-geocode berjalan ulang saat alamat diisi otomatis oleh GPS atau Peta
+  const skipNextAutoGeocodeRef = useRef<boolean>(false);
+
+  // Auto-geocode saat pengguna mengetik alamat lahan secara manual (debounced 900ms)
+  useEffect(() => {
+    if (!isAdding) return;
+
+    if (skipNextAutoGeocodeRef.current) {
+      skipNextAutoGeocodeRef.current = false;
+      return;
+    }
+
+    const trimmed = address.trim();
+    if (trimmed.length < 5) {
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      setIsGeocodingAddress(true);
+      setGeocodeStatusText('Mencari koordinat dari alamat...');
+      void fetchCoordsFromAddress(trimmed, controller.signal)
+        .then((result) => {
+          if (controller.signal.aborted) return;
+          if (result) {
+            setLatitude(result.latitude);
+            setLongitude(result.longitude);
+            setGeocodeStatusText(
+              `Koordinat ditemukan otomatis (${result.latitude.toFixed(4)}, ${result.longitude.toFixed(4)})`
+            );
+          } else {
+            setGeocodeStatusText(
+              'Koordinat belum ditemukan. Tambahkan kecamatan/kota atau pilih di peta.'
+            );
+          }
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) {
+            setIsGeocodingAddress(false);
+          }
+        });
+    }, 900);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [address, isAdding]);
+
+  const handleManualGeocodeSearch = useCallback(async () => {
+    const trimmed = address.trim();
+    if (trimmed.length < 4) {
+      setGeocodeStatusText('Ketik minimal 4 karakter alamat untuk mencari koordinat.');
+      return;
+    }
+    setIsGeocodingAddress(true);
+    setGeocodeStatusText('Mencari koordinat dari alamat...');
+    try {
+      const result = await fetchCoordsFromAddress(trimmed);
+      if (result) {
+        setLatitude(result.latitude);
+        setLongitude(result.longitude);
+        setGeocodeStatusText(
+          `Koordinat ditemukan (${result.latitude.toFixed(4)}, ${result.longitude.toFixed(4)})`
+        );
+      } else {
+        setGeocodeStatusText(
+          'Alamat belum ditemukan. Coba tambahkan kecamatan/kota atau pilih langsung di peta.'
+        );
+      }
+    } finally {
+      setIsGeocodingAddress(false);
+    }
+  }, [address]);
+
+  const handleConfirmMapPoint = useCallback(
+    (result: { latitude: number; longitude: number; address: string }) => {
+      skipNextAutoGeocodeRef.current = true;
+      setLatitude(result.latitude);
+      setLongitude(result.longitude);
+      setAddress(result.address);
+      setGeocodeStatusText(
+        `Titik dipilih di peta (${result.latitude.toFixed(4)}, ${result.longitude.toFixed(4)})`
+      );
+      setIsMapPickerOpen(false);
+    },
+    []
+  );
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -127,7 +226,11 @@ export default function LahanScreen() {
       setLongitude(lon);
 
       const fetchedAddress = await fetchAddressFromCoords(lat, lon);
+      skipNextAutoGeocodeRef.current = true;
       setAddress(fetchedAddress);
+      setGeocodeStatusText(
+        `Lokasi GPS terdeteksi (${lat.toFixed(4)}, ${lon.toFixed(4)})`
+      );
     } catch (err: any) {
       setFormError(err.message || 'Gagal mengambil koordinat lokasi.');
     } finally {
@@ -148,7 +251,7 @@ export default function LahanScreen() {
         nama: nama.trim(),
         luas: luas.trim(),
         tanaman: tanaman.trim(),
-        tanggalTanam: new Date().toISOString().split('T')[0],
+        tanggalTanam: getTodayLocalIso(),
         latitude,
         longitude,
         address: address.trim() || null,
@@ -160,6 +263,7 @@ export default function LahanScreen() {
       setLatitude(null);
       setLongitude(null);
       setAddress('');
+      setGeocodeStatusText(null);
       setIsAdding(false);
     } catch (err: any) {
       setFormError(err.message || 'Gagal menyimpan data lahan.');
@@ -374,10 +478,7 @@ export default function LahanScreen() {
   }
 
   return (
-    <KeyboardAvoidingView
-      style={styles.keyboardContainer}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
+    <View style={styles.keyboardContainer}>
       <FlatList
         data={filteredLahan}
         keyExtractor={keyExtractor}
@@ -453,7 +554,7 @@ export default function LahanScreen() {
 
       {/* Form Modal Tambah Lahan */}
       <FormModal
-        visible={isAdding}
+        visible={isAdding && !isMapPickerOpen}
         onClose={() => {
           setIsAdding(false);
           setFormError(null);
@@ -532,44 +633,103 @@ export default function LahanScreen() {
             )}
           </View>
 
-          <TouchableOpacity
-            style={[styles.locationBtn, isLocating && styles.locationBtnDisabled]}
-            onPress={handleGetCurrentLocation}
-            disabled={isLocating}
-            activeOpacity={0.8}
-            accessibilityRole="button"
-            accessibilityLabel="Ambil koordinat lokasi saat ini"
-          >
-            {isLocating ? (
-              <>
-                <ActivityIndicator
-                  size="small"
-                  color={ThemeColors.primary}
-                  style={{ marginRight: 8 }}
-                />
-                <Text style={styles.locationBtnText}>Mendeteksi lokasi...</Text>
-              </>
-            ) : (
-              <>
-                <MaterialCommunityIcons
-                  name="crosshairs-gps"
-                  size={17}
-                  color={ThemeColors.primary}
-                  style={{ marginRight: 8 }}
-                />
-                <Text style={styles.locationBtnText}>
-                  Ambil Lokasi Saat Ini
-                </Text>
-              </>
-            )}
-          </TouchableOpacity>
+          <View style={styles.locationButtonsRow}>
+            <TouchableOpacity
+              style={[
+                styles.locationBtn,
+                styles.locationBtnHalf,
+                isLocating && styles.locationBtnDisabled,
+              ]}
+              onPress={handleGetCurrentLocation}
+              disabled={isLocating}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel="Ambil koordinat lokasi saat ini"
+            >
+              {isLocating ? (
+                <>
+                  <ActivityIndicator
+                    size="small"
+                    color={ThemeColors.primary}
+                    style={{ marginRight: 6 }}
+                  />
+                  <Text style={styles.locationBtnText}>Mendeteksi...</Text>
+                </>
+              ) : (
+                <>
+                  <MaterialCommunityIcons
+                    name="crosshairs-gps"
+                    size={16}
+                    color={ThemeColors.primary}
+                    style={{ marginRight: 6 }}
+                  />
+                  <Text style={styles.locationBtnText}>GPS Saat Ini</Text>
+                </>
+              )}
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.locationBtn, styles.locationBtnHalf, styles.mapPickerBtn]}
+              onPress={() => setIsMapPickerOpen(true)}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel="Pilih titik koordinat di peta"
+            >
+              <MaterialCommunityIcons
+                name="map-marker-plus-outline"
+                size={16}
+                color={ThemeColors.primary}
+                style={{ marginRight: 6 }}
+              />
+              <Text style={styles.locationBtnText}>Pilih di Peta</Text>
+            </TouchableOpacity>
+          </View>
+
+          {latitude !== null && longitude !== null ? (
+            <View style={styles.mapPreviewWrapper}>
+              <LahanMapView
+                latitude={latitude}
+                longitude={longitude}
+                namaLahan={nama.trim() || 'Titik Lahan Baru'}
+                address={address.trim() || null}
+                height={118}
+              />
+            </View>
+          ) : null}
         </View>
 
         <FormInput
-          label="Alamat lahan"
-          placeholder="Contoh: Kp. Babakan, Cisaat, Sukabumi"
+          label="Alamat lahan (otomatis cari koordinat)"
+          placeholder="Contoh: Cisaat, Sukabumi, Jawa Barat"
           value={address}
-          onChangeText={setAddress}
+          onChangeText={(text) => {
+            setAddress(text);
+            if (!text.trim()) {
+              setGeocodeStatusText(null);
+            }
+          }}
+          hint={
+            geocodeStatusText ||
+            'Ketik alamat lengkap untuk mencari koordinat GPS otomatis.'
+          }
+          rightElement={
+            isGeocodingAddress ? (
+              <ActivityIndicator size="small" color={ThemeColors.primary} />
+            ) : (
+              <TouchableOpacity
+                onPress={() => void handleManualGeocodeSearch()}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                accessibilityRole="button"
+                accessibilityLabel="Cari koordinat dari alamat"
+              >
+                <MaterialCommunityIcons
+                  name="map-search-outline"
+                  size={20}
+                  color={ThemeColors.primary}
+                />
+              </TouchableOpacity>
+            )
+          }
         />
 
         <PrimaryButton
@@ -579,7 +739,17 @@ export default function LahanScreen() {
           disabled={isSubmitting}
         />
       </FormModal>
-    </KeyboardAvoidingView>
+
+      {isMapPickerOpen ? (
+        <LocationPickerModal
+          visible={isMapPickerOpen}
+          initialLatitude={latitude}
+          initialLongitude={longitude}
+          onClose={() => setIsMapPickerOpen(false)}
+          onConfirm={handleConfirmMapPoint}
+        />
+      ) : null}
+    </View>
   );
 }
 
@@ -777,6 +947,20 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: ThemeColors.primary,
     fontVariant: ['tabular-nums'],
+  },
+  locationButtonsRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  locationBtnHalf: {
+    flex: 1,
+    paddingHorizontal: 10,
+  },
+  mapPickerBtn: {
+    backgroundColor: ThemeColors.surface,
+  },
+  mapPreviewWrapper: {
+    marginTop: 10,
   },
   locationBtn: {
     height: 44,
