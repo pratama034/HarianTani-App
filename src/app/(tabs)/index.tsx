@@ -9,6 +9,8 @@ import {
   RefreshControl,
   ActivityIndicator,
   Alert,
+  Linking,
+  Platform,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
@@ -27,6 +29,11 @@ import { usePreferences } from '../../context/PreferencesContext';
 import { EmptyState } from '../../components/EmptyState';
 import { ErrorState } from '../../components/ErrorState';
 import { useAccelerometer } from '../../hooks/useAccelerometer';
+import {
+  getNotificationPermissionInfo,
+  requestNotificationPermission,
+  sendLocalTestNotification,
+} from '../../services/notifications';
 import { calculateHstDays, formatRupiah } from '../../utils/formatters';
 import { recordRender } from '../../utils/perfRegistry';
 
@@ -95,11 +102,62 @@ export default function BerandaScreen() {
   });
 
   const handleNotificationPress = useCallback(() => {
-    Alert.alert(
-      'Ringkasan Lapangan',
-      `• Cuaca saat ini ${weatherTemp}°C Cerah\n• ${lahanList.length} petak lahan terdaftar\n• Cek agenda perawatan harian di tab Jadwal`,
-      [{ text: 'Mengerti' }]
-    );
+    void (async () => {
+      const info = await getNotificationPermissionInfo();
+
+      if (!info.granted) {
+        if (!info.canAskAgain && Platform.OS !== 'web') {
+          Alert.alert(
+            'Izin Notifikasi Belum Aktif',
+            'Izin notifikasi perangkat sedang nonaktif. Aktifkan di Pengaturan perangkat agar pengingat perawatan dapat muncul.',
+            [
+              { text: 'Nanti', style: 'cancel' },
+              {
+                text: 'Buka Pengaturan',
+                onPress: () => void Linking.openSettings(),
+              },
+            ]
+          );
+          return;
+        }
+
+        Alert.alert(
+          'Aktifkan Notifikasi Perangkat',
+          'Izinkan HarianTani mengirim pengingat perawatan tanaman pada pukul 06:00 WIB.',
+          [
+            { text: 'Nanti', style: 'cancel' },
+            {
+              text: 'Izinkan Sekarang',
+              onPress: () => {
+                void requestNotificationPermission().then((granted) => {
+                  Alert.alert(
+                    granted ? 'Notifikasi Aktif' : 'Izin Belum Diberikan',
+                    granted
+                      ? 'Perangkat siap menerima notifikasi jadwal perawatan.'
+                      : 'Anda dapat mengaktifkannya kapan saja di halaman Profil.'
+                  );
+                });
+              },
+            },
+          ]
+        );
+        return;
+      }
+
+      Alert.alert(
+        'Notifikasi Aktif',
+        `• Izin perangkat: Diizinkan\n• Cuaca saat ini ${weatherTemp}°C Cerah\n• ${lahanList.length} petak lahan terdaftar`,
+        [
+          {
+            text: 'Uji Notifikasi',
+            onPress: () => {
+              void sendLocalTestNotification();
+            },
+          },
+          { text: 'Tutup', style: 'cancel' },
+        ]
+      );
+    })();
   }, [weatherTemp, lahanList.length]);
 
   const handleCycleFilter = useCallback(() => {

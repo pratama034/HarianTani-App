@@ -1,9 +1,9 @@
 import Constants from 'expo-constants';
-import { devLog, devWarn } from '../utils/logger';
 import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
 import { AndroidImportance } from 'expo-notifications';
 import { Platform } from 'react-native';
+import { devLog, devWarn } from '../utils/logger';
 
 /**
  * ID & Nama Notification Channel standar untuk pengingat perawatan tanaman di Android.
@@ -58,9 +58,49 @@ export async function configureAndroidNotificationChannel(): Promise<void> {
   });
 }
 
+export interface NotificationPermissionInfo {
+  status: 'granted' | 'denied' | 'undetermined' | 'unsupported';
+  granted: boolean;
+  canAskAgain: boolean;
+  isPhysicalDevice: boolean;
+}
+
 /**
- * Meminta izin notifikasi runtime kepada pengguna (termasuk Android 13+ POST_NOTIFICATIONS)
- * serta memastikan Android Notification Channel "Jadwal Perawatan" sudah terdaftar.
+ * Memeriksa status izin notifikasi sistem/perangkat keras saat ini tanpa memunculkan popup.
+ */
+export async function getNotificationPermissionInfo(): Promise<NotificationPermissionInfo> {
+  if (Platform.OS === 'web') {
+    return {
+      status: 'unsupported',
+      granted: false,
+      canAskAgain: false,
+      isPhysicalDevice: false,
+    };
+  }
+
+  try {
+    await configureAndroidNotificationChannel();
+    const res = await Notifications.getPermissionsAsync();
+    return {
+      status: res.status as NotificationPermissionInfo['status'],
+      granted: res.granted || res.status === 'granted',
+      canAskAgain: res.canAskAgain ?? true,
+      isPhysicalDevice: Device.isDevice,
+    };
+  } catch (err) {
+    devWarn('[Notifications] Gagal membaca status izin notifikasi:', err);
+    return {
+      status: 'undetermined',
+      granted: false,
+      canAskAgain: true,
+      isPhysicalDevice: Device.isDevice,
+    };
+  }
+}
+
+/**
+ * Meminta izin notifikasi runtime kepada pengguna (termasuk Android 13+ POST_NOTIFICATIONS & iOS Alert/Sound/Badge)
+ * serta memastikan Android Notification Channel "Jadwal Perawatan" sudah terdaftar sebelum request izin.
  */
 export async function requestNotificationPermission(): Promise<boolean> {
   if (Platform.OS === 'web') {
@@ -73,19 +113,26 @@ export async function requestNotificationPermission(): Promise<boolean> {
 
   inflightPermissionPromise = (async () => {
     try {
+      // Pada Android 13+ (API 33+), channel harus dibuat terlebih dahulu agar dialog POST_NOTIFICATIONS muncul
       await configureAndroidNotificationChannel();
 
       const { status: existingStatus } = await Notifications.getPermissionsAsync();
       let finalStatus = existingStatus;
 
       if (existingStatus !== 'granted') {
-        const { status } = await Notifications.requestPermissionsAsync();
+        const { status } = await Notifications.requestPermissionsAsync({
+          ios: {
+            allowAlert: true,
+            allowBadge: true,
+            allowSound: true,
+          },
+        });
         finalStatus = status;
       }
 
       return finalStatus === 'granted';
     } catch (err) {
-      console.warn('[Notifications] Gagal meminta izin notifikasi:', err);
+      devWarn('[Notifications] Gagal meminta izin notifikasi:', err);
       return false;
     } finally {
       inflightPermissionPromise = null;
@@ -93,6 +140,54 @@ export async function requestNotificationPermission(): Promise<boolean> {
   })();
 
   return inflightPermissionPromise;
+}
+
+/**
+ * Mengirim notifikasi lokal uji coba langsung ke perangkat (muncul dalam 2 detik)
+ * untuk memverifikasi izin perangkat keras, suara, getar, dan deep linking.
+ */
+export async function sendLocalTestNotification(): Promise<{
+  ok: boolean;
+  reason?: string;
+}> {
+  if (Platform.OS === 'web') {
+    return { ok: false, reason: 'Notifikasi native tidak didukung di browser web.' };
+  }
+
+  try {
+    initNotificationHandler();
+    const granted = await requestNotificationPermission();
+    if (!granted) {
+      return {
+        ok: false,
+        reason:
+          'Izin notifikasi perangkat belum diaktifkan. Aktifkan izin notifikasi di Pengaturan perangkat Anda.',
+      };
+    }
+
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title: '🌾 Uji Notifikasi HarianTani',
+        body: 'Izin notifikasi perangkat aktif! Pengingat jadwal perawatan siap bekerja.',
+        data: { screen: '/(tabs)/jadwal' },
+        sound: true,
+      },
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.DATE,
+        date: new Date(Date.now() + 2000),
+        ...(Platform.OS === 'android'
+          ? { channelId: JADWAL_NOTIFICATION_CHANNEL_ID }
+          : {}),
+      },
+    });
+
+    return { ok: true };
+  } catch (err: any) {
+    return {
+      ok: false,
+      reason: err?.message || 'Gagal menjadwalkan notifikasi uji coba.',
+    };
+  }
 }
 
 /**

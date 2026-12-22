@@ -223,7 +223,7 @@ export function mapPanenToHarvestItem(panen: Panen, defaultCommodity = 'Hasil Pa
 export function mapHarvestItemToPanen(item: HarvestItem): Panen {
   return {
     id: item.id,
-    idLahan: item.idLahan || '1',
+    idLahan: item.idLahan || '',
     tanggal: item.date,
     jumlah: item.weightKg,
     satuan: item.satuan || 'Kg',

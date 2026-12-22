@@ -21,7 +21,7 @@ import { FormModal } from '../../components/FormModal';
 import { HarvestCard } from '../../components/HarvestCard';
 import { PrimaryButton } from '../../components/PrimaryButton';
 import { Radius, Spacing, ThemeColors } from '../../constants/theme';
-import { Lahan, useAppContext } from '../../context/AppContext';
+import { Lahan, Panen, useAppContext } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
 import { usePreferences } from '../../context/PreferencesContext';
 import {
@@ -50,6 +50,13 @@ export default function PanenScreen() {
     setPanenList,
   } = useAppContext();
 
+  const handleSyncLoadedHarvests = useCallback(
+    (loadedList: Panen[]) => {
+      setPanenList(loadedList);
+    },
+    [setPanenList]
+  );
+
   const {
     harvests,
     setHarvests,
@@ -59,7 +66,10 @@ export default function PanenScreen() {
     handleRefresh,
     loadMore,
     loadingMore,
-  } = useFetchHarvests();
+  } = useFetchHarvests([], {
+    lahanList,
+    onDataLoaded: handleSyncLoadedHarvests,
+  });
 
   const handleSyncCreatedHarvest = useCallback(
     (item: HarvestItem) => {
@@ -68,7 +78,7 @@ export default function PanenScreen() {
         return [
           {
             id: item.id,
-            idLahan: item.idLahan || '1',
+            idLahan: item.idLahan || '',
             tanggal: item.date,
             jumlah: item.weightKg,
             satuan: item.satuan || 'Kg',
@@ -131,16 +141,33 @@ export default function PanenScreen() {
     }
   };
 
+  const openAddModal = useCallback(() => {
+    setFormError(null);
+    if (!selectedLahanId && lahanList.length > 0) {
+      setSelectedLahanId(lahanList[0].id);
+      if (!commodityName.trim()) {
+        setCommodityName(lahanList[0].tanaman);
+      }
+    }
+    setIsAdding(true);
+  }, [selectedLahanId, lahanList, commodityName]);
+
   const handleAdd = async () => {
     setFormError(null);
     const parsedJumlah = parseFloat(jumlah.replace(/[^0-9.]/g, ''));
     const parsedHarga = parseFloat(hargaJual.replace(/[^0-9.]/g, ''));
+    const effectiveLahanId = selectedLahanId || lahanList[0]?.id || '';
+
+    if (!effectiveLahanId) {
+      setFormError(
+        'Belum ada data lahan. Tambahkan minimal 1 petak lahan terlebih dahulu di tab Lahan.'
+      );
+      return;
+    }
 
     const effectiveCommodity =
       commodityName.trim() ||
-      (selectedLahanId
-        ? lahanList.find((l) => l.id === selectedLahanId)?.tanaman
-        : '') ||
+      lahanList.find((l) => l.id === effectiveLahanId)?.tanaman ||
       'Komoditas Pangan';
 
     if (isNaN(parsedJumlah) || parsedJumlah <= 0) {
@@ -154,7 +181,7 @@ export default function PanenScreen() {
     }
 
     const success = await addHarvestRecord(effectiveCommodity, parsedJumlah, {
-      idLahan: selectedLahanId || '1',
+      idLahan: effectiveLahanId,
       satuan: satuan.trim() || 'Kg',
       hargaJual: parsedHarga,
     });
@@ -378,10 +405,7 @@ export default function PanenScreen() {
       <View style={styles.actionRow}>
         <TouchableOpacity
           style={styles.addHarvestBtn}
-          onPress={() => {
-            setIsAdding(true);
-            setFormError(null);
-          }}
+          onPress={openAddModal}
           activeOpacity={0.85}
         >
           <MaterialCommunityIcons name="plus" size={18} color="#FFFFFF" />
@@ -455,7 +479,7 @@ export default function PanenScreen() {
               action={
                 <PrimaryButton
                   title="Catat Panen"
-                  onPress={() => setIsAdding(true)}
+                  onPress={openAddModal}
                 />
               }
             />
@@ -502,14 +526,14 @@ export default function PanenScreen() {
 
         {lahanList.length > 0 && (
           <View style={styles.fieldGroup}>
-            <Text style={styles.fieldLabel}>Pilih lahan (opsional)</Text>
+            <Text style={styles.fieldLabel}>Pilih lahan</Text>
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.lahanChipsRow}
             >
               {lahanList.map((lahan) => {
-                const isSelected = selectedLahanId === lahan.id;
+                const isSelected = (selectedLahanId || lahanList[0]?.id) === lahan.id;
                 return (
                   <TouchableOpacity
                     key={lahan.id}

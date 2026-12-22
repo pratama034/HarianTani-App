@@ -47,6 +47,10 @@ export function FormInput({
         {leftIcon && <View style={styles.leftIconContainer}>{leftIcon}</View>}
         <TextInput
           placeholderTextColor={ThemeColors.textMuted}
+          selectionColor={ThemeColors.primary}
+          underlineColorAndroid="transparent"
+          disableFullscreenUI
+          textAlignVertical="center"
           style={[styles.input, inputStyle]}
           onFocus={(e) => {
             setIsFocused(true);
@@ -103,6 +107,8 @@ const styles = StyleSheet.create({
   input: {
     flex: 1,
     height: '100%',
+    paddingVertical: 0,
+    includeFontPadding: false,
     fontSize: 14.5,
     color: ThemeColors.text,
   },

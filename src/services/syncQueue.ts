@@ -116,10 +116,13 @@ export async function processMutationQueue(): Promise<{
           await apiPost(item.endpoint, item.payload);
         } catch (postErr: any) {
           const errMsg = String(postErr?.message || '').toLowerCase();
-          if (
-            item.endpoint.includes('/lahan') &&
-            (errMsg.includes('pgrst204') || errMsg.includes('schema cache') || errMsg.includes('column'))
-          ) {
+          const isSchemaErr =
+            errMsg.includes('pgrst204') ||
+            errMsg.includes('42703') ||
+            errMsg.includes('schema cache') ||
+            errMsg.includes('does not exist') ||
+            errMsg.includes('column');
+          if (item.endpoint.includes('/lahan') && isSchemaErr) {
             const sanitizedPayload = {
               nama: item.payload?.nama,
               luas: item.payload?.luas,
@@ -127,6 +130,15 @@ export async function processMutationQueue(): Promise<{
               tanggal_tanam: item.payload?.tanggal_tanam,
             };
             await apiPost(item.endpoint, sanitizedPayload);
+          } else if (item.endpoint.includes('/laporan_panen') && isSchemaErr) {
+            const sanitizedPanenPayload = {
+              id_lahan: item.payload?.id_lahan,
+              tanggal: item.payload?.tanggal,
+              jumlah: item.payload?.jumlah,
+              satuan: item.payload?.satuan,
+              harga_jual: item.payload?.harga_jual,
+            };
+            await apiPost(item.endpoint, sanitizedPanenPayload);
           } else {
             throw postErr;
           }

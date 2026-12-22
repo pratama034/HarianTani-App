@@ -1,14 +1,17 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
-  Modal,
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
+  Keyboard,
   KeyboardAvoidingView,
-  ScrollView,
+  LayoutChangeEvent,
+  Modal,
   Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
   TouchableWithoutFeedback,
+  useWindowDimensions,
+  View,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -26,6 +29,7 @@ export interface FormModalProps {
 /**
  * Bottom Sheet Modal modern untuk formulir input (Progressive Disclosure)
  * Menggantikan inline form untuk decluttering antarmuka utama.
+ * Mendukung penanganan keyboard deterministik pada Android (edge-to-edge/Modal Dialog) dan iOS.
  */
 export const FormModal: React.FC<FormModalProps> = ({
   visible,
@@ -36,17 +40,75 @@ export const FormModal: React.FC<FormModalProps> = ({
   children,
 }) => {
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
+
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const [overlayHeight, setOverlayHeight] = useState(0);
+  const [baseOverlayHeight, setBaseOverlayHeight] = useState(0);
+
+  useEffect(() => {
+    if (!visible || Platform.OS !== 'android') {
+      return;
+    }
+
+    const showSub = Keyboard.addListener('keyboardDidShow', (event) => {
+      const nextHeight = event?.endCoordinates?.height ?? 0;
+      setKeyboardHeight(nextHeight);
+    });
+    const hideSub = Keyboard.addListener('keyboardDidHide', () => {
+      setKeyboardHeight(0);
+    });
+
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, [visible]);
+
+  const activeKeyboardHeight = visible ? keyboardHeight : 0;
+
+  const handleOverlayLayout = (event: LayoutChangeEvent) => {
+    const measuredHeight = event.nativeEvent.layout.height;
+    setOverlayHeight(measuredHeight);
+    if (activeKeyboardHeight === 0 && measuredHeight > 0) {
+      setBaseOverlayHeight((prev) => Math.max(prev, measuredHeight));
+    }
+  };
+
+  // Pada Android: cek apakah sistem sudah mengecilkan window Modal secara otomatis (adjustResize).
+  // Jika belum (edge-to-edge / adjustPan), angkat bottom sheet tepat di atas keyboard agar input tidak tertutup.
+  const baseHeight = baseOverlayHeight || overlayHeight || windowHeight;
+  const currentHeight = overlayHeight || windowHeight;
+  const osAlreadyResized =
+    Platform.OS === 'android' &&
+    activeKeyboardHeight > 0 &&
+    baseHeight - currentHeight >= activeKeyboardHeight * 0.5;
+
+  const androidKeyboardInset =
+    Platform.OS === 'android' && !osAlreadyResized ? activeKeyboardHeight : 0;
+
+  const availableVisibleHeight = Math.max(
+    240,
+    currentHeight - androidKeyboardInset - insets.top - 16
+  );
+  const maxSheetHeight = Math.round(availableVisibleHeight * 0.9);
+  const isKeyboardOpen = activeKeyboardHeight > 0;
 
   return (
     <Modal
       visible={visible}
       transparent
+      statusBarTranslucent
       animationType="slide"
       onRequestClose={onClose}
     >
       <KeyboardAvoidingView
-        style={styles.modalOverlay}
+        style={[
+          styles.modalOverlay,
+          androidKeyboardInset > 0 && { paddingBottom: androidKeyboardInset },
+        ]}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        onLayout={handleOverlayLayout}
       >
         <TouchableWithoutFeedback onPress={onClose}>
           <View style={styles.backdropTouch} />
@@ -55,7 +117,12 @@ export const FormModal: React.FC<FormModalProps> = ({
         <View
           style={[
             styles.sheetContainer,
-            { paddingBottom: Math.max(insets.bottom, 16) + 12 },
+            {
+              maxHeight: maxSheetHeight,
+              paddingBottom: isKeyboardOpen
+                ? 12
+                : Math.max(insets.bottom, 16) + 12,
+            },
           ]}
         >
           {/* Drag Handle Indicator */}
@@ -91,6 +158,8 @@ export const FormModal: React.FC<FormModalProps> = ({
             style={styles.formScroll}
             contentContainerStyle={styles.formContent}
             keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="interactive"
+            nestedScrollEnabled
             showsVerticalScrollIndicator={false}
           >
             {children}
@@ -114,7 +183,7 @@ const styles = StyleSheet.create({
     backgroundColor: ThemeColors.surface,
     borderTopLeftRadius: Radius.sheetTop,
     borderTopRightRadius: Radius.sheetTop,
-    maxHeight: '86%',
+    flexShrink: 1,
     ...Shadows.sheetTop,
   },
   dragHandleContainer: {
@@ -163,6 +232,7 @@ const styles = StyleSheet.create({
   },
   formScroll: {
     flexGrow: 0,
+    flexShrink: 1,
   },
   formContent: {
     paddingHorizontal: Spacing.margin,

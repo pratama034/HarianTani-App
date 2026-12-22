@@ -754,16 +754,47 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
 
   /**
    * Menambahkan Laporan Hasil Panen Baru (POST /rest/v1/laporan_panen)
+   * Mendukung fallback payload inti jika kolom opsional (selesai/commodity) belum tersedia di Supabase.
    */
   const addPanen = useCallback(async (panenData: Omit<Panen, 'id'>) => {
     const dto = mapModelToPanenDTO(panenData);
+    const coreDto: PanenDTO = {
+      id_lahan: dto.id_lahan,
+      tanggal: dto.tanggal,
+      jumlah: dto.jumlah,
+      satuan: dto.satuan,
+      harga_jual: dto.harga_jual,
+    };
 
     if (isSupabaseConfigured() && isCloudConnectedRef.current) {
       try {
-        const res = await apiPost<PanenDTO[] | PanenDTO>('/rest/v1/laporan_panen', dto);
-        const insertedDto = Array.isArray(res) ? res[0] : res;
+        let insertedDto: PanenDTO | null = null;
+        try {
+          const res = await apiPost<PanenDTO[] | PanenDTO>('/rest/v1/laporan_panen', dto);
+          insertedDto = Array.isArray(res) ? res[0] : res;
+        } catch (postErr: any) {
+          const errMsg = String(postErr?.message || postErr?.data?.message || '').toLowerCase();
+          const isSchemaError =
+            errMsg.includes('pgrst204') ||
+            errMsg.includes('42703') ||
+            errMsg.includes('schema cache') ||
+            errMsg.includes('does not exist') ||
+            postErr?.status === 400;
+
+          if (isSchemaError) {
+            const retryRes = await apiPost<PanenDTO[] | PanenDTO>('/rest/v1/laporan_panen', coreDto);
+            insertedDto = Array.isArray(retryRes) ? retryRes[0] : retryRes;
+          } else {
+            throw postErr;
+          }
+        }
+
         if (insertedDto) {
-          const newPanen = mapPanenDTOtoModel(insertedDto);
+          const newPanen: Panen = {
+            ...mapPanenDTOtoModel(insertedDto),
+            commodity: insertedDto.commodity || panenData.commodity,
+            isCompleted: insertedDto.selesai ?? panenData.isCompleted ?? false,
+          };
           setPanenList((prev) => [newPanen, ...prev]);
           return;
         }
@@ -772,7 +803,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
         await enqueueMutation({
           endpoint: '/rest/v1/laporan_panen',
           method: 'POST',
-          payload: dto,
+          payload: coreDto,
         });
         const count = await getPendingMutationCount();
         setPendingMutationCount(count);
@@ -781,7 +812,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       await enqueueMutation({
         endpoint: '/rest/v1/laporan_panen',
         method: 'POST',
-        payload: dto,
+        payload: coreDto,
       });
       const count = await getPendingMutationCount();
       setPendingMutationCount(count);

@@ -1,9 +1,10 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   AppStateStatus,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   ScrollView,
   StyleSheet,
@@ -33,6 +34,12 @@ import {
 } from '../context/PreferencesContext';
 import { LAST_BACKGROUND_STORAGE_KEY } from '../hooks/useAppLifecycle';
 import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
+import {
+  getNotificationPermissionInfo,
+  NotificationPermissionInfo,
+  requestNotificationPermission,
+  sendLocalTestNotification,
+} from '../services/notifications';
 import { isDebugEnabled } from '../utils/logger';
 import { recordRender } from '../utils/perfRegistry';
 
@@ -149,6 +156,87 @@ export default function ProfilScreen() {
   const [showDiagnostics, setShowDiagnostics] = useState<boolean>(
     apiStatus !== 'idle' && apiStatus !== 'success'
   );
+  const [notifPermInfo, setNotifPermInfo] =
+    useState<NotificationPermissionInfo | null>(null);
+  const [isCheckingNotif, setIsCheckingNotif] = useState<boolean>(false);
+
+  const refreshNotifPermission = useCallback(async () => {
+    const info = await getNotificationPermissionInfo();
+    setNotifPermInfo(info);
+  }, []);
+
+  useEffect(() => {
+    if (appState !== 'active') return;
+    let isMounted = true;
+    void getNotificationPermissionInfo().then((info) => {
+      if (isMounted) {
+        setNotifPermInfo(info);
+      }
+    });
+    return () => {
+      isMounted = false;
+    };
+  }, [appState]);
+
+  const handleRequestNotifPermission = useCallback(async () => {
+    setIsCheckingNotif(true);
+    try {
+      const current = await getNotificationPermissionInfo();
+      if (!current.granted && !current.canAskAgain && Platform.OS !== 'web') {
+        Alert.alert(
+          'Izin Notifikasi Ditolak Sistem',
+          'Android/iOS memerlukan pengaktifan izin secara manual melalui Pengaturan aplikasi.',
+          [
+            { text: 'Batal', style: 'cancel' },
+            {
+              text: 'Buka Pengaturan',
+              onPress: () => void Linking.openSettings(),
+            },
+          ]
+        );
+        return;
+      }
+
+      const granted = await requestNotificationPermission();
+      await refreshNotifPermission();
+      setFeedbackMessage(
+        granted
+          ? 'Izin notifikasi perangkat berhasil diaktifkan.'
+          : 'Izin notifikasi belum diberikan oleh perangkat.'
+      );
+    } finally {
+      setIsCheckingNotif(false);
+    }
+  }, [refreshNotifPermission]);
+
+  const handleTestLocalNotification = useCallback(async () => {
+    setIsCheckingNotif(true);
+    try {
+      const res = await sendLocalTestNotification();
+      await refreshNotifPermission();
+      if (res.ok) {
+        setFeedbackMessage(
+          'Notifikasi uji dijadwalkan—akan muncul di perangkat dalam 2 detik.'
+        );
+      } else {
+        Alert.alert(
+          'Notifikasi Belum Aktif',
+          res.reason || 'Izin notifikasi belum diaktifkan.',
+          Platform.OS === 'web'
+            ? [{ text: 'Mengerti' }]
+            : [
+                { text: 'Tutup', style: 'cancel' },
+                {
+                  text: 'Buka Pengaturan',
+                  onPress: () => void Linking.openSettings(),
+                },
+              ]
+        );
+      }
+    } finally {
+      setIsCheckingNotif(false);
+    }
+  }, [refreshNotifPermission]);
 
   const nameInput = nameDraft ?? displayName;
 
@@ -397,6 +485,87 @@ export default function ProfilScreen() {
                 thumbColor="#FFFFFF"
                 accessibilityLabel="Aktifkan Mode Ringkas"
               />
+            </View>
+
+            <View style={styles.divider} />
+
+            {/* Verifikasi Izin Notifikasi Perangkat Keras */}
+            <View style={styles.notifHeaderRow}>
+              <View style={styles.switchTextCol}>
+                <Text style={styles.cardTitle}>Notifikasi perangkat</Text>
+                <Text style={styles.switchSubtitle}>
+                  {notifPermInfo?.granted
+                    ? 'Izin OS aktif (channel Jadwal Perawatan siap).'
+                    : notifPermInfo?.status === 'denied'
+                      ? 'Izin ditolak di pengaturan perangkat.'
+                      : 'Diperlukan untuk pengingat jadwal 06:00 WIB.'}
+                </Text>
+              </View>
+              <View
+                style={[
+                  styles.notifBadge,
+                  notifPermInfo?.granted
+                    ? styles.notifBadgeGranted
+                    : styles.notifBadgePending,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.notifBadgeText,
+                    notifPermInfo?.granted
+                      ? styles.notifBadgeTextGranted
+                      : styles.notifBadgeTextPending,
+                  ]}
+                >
+                  {notifPermInfo?.granted
+                    ? 'Diizinkan'
+                    : notifPermInfo?.status === 'denied'
+                      ? 'Ditolak'
+                      : 'Belum Aktif'}
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.notifActionsRow}>
+              {!notifPermInfo?.granted ? (
+                <TouchableOpacity
+                  style={styles.notifPrimaryAction}
+                  onPress={() => void handleRequestNotifPermission()}
+                  disabled={isCheckingNotif}
+                  activeOpacity={0.85}
+                >
+                  <MaterialCommunityIcons
+                    name="bell-ring-outline"
+                    size={16}
+                    color="#FFFFFF"
+                  />
+                  <Text style={styles.notifPrimaryActionText}>
+                    {notifPermInfo?.status === 'denied' &&
+                    !notifPermInfo?.canAskAgain
+                      ? 'Buka Pengaturan'
+                      : 'Aktifkan Izin'}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+
+              <TouchableOpacity
+                style={[
+                  styles.notifSecondaryAction,
+                  notifPermInfo?.granted && styles.flexOne,
+                ]}
+                onPress={() => void handleTestLocalNotification()}
+                disabled={isCheckingNotif}
+                activeOpacity={0.85}
+              >
+                <MaterialCommunityIcons
+                  name="bell-check-outline"
+                  size={16}
+                  color={ThemeColors.primary}
+                />
+                <Text style={styles.notifSecondaryActionText}>
+                  Uji Notifikasi
+                </Text>
+              </TouchableOpacity>
             </View>
           </AppCard>
         </View>
@@ -777,6 +946,71 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.05,
     shadowRadius: 2,
     elevation: 1,
+  },
+  notifHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    marginBottom: 10,
+  },
+  notifBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: Radius.full,
+  },
+  notifBadgeGranted: {
+    backgroundColor: ThemeColors.surfaceSageLight,
+  },
+  notifBadgePending: {
+    backgroundColor: ThemeColors.warningContainer,
+  },
+  notifBadgeText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  notifBadgeTextGranted: {
+    color: ThemeColors.primaryDark,
+  },
+  notifBadgeTextPending: {
+    color: ThemeColors.onWarningContainer,
+  },
+  notifActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  notifPrimaryAction: {
+    flex: 1,
+    height: 40,
+    borderRadius: Radius.md,
+    backgroundColor: ThemeColors.primary,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  notifPrimaryActionText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#FFFFFF',
+  },
+  notifSecondaryAction: {
+    flex: 1,
+    height: 40,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    borderColor: ThemeColors.outline,
+    backgroundColor: ThemeColors.surface,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  notifSecondaryActionText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: ThemeColors.primary,
   },
   unitOptionLabel: {
     fontSize: 13,

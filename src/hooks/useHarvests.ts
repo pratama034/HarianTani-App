@@ -1,13 +1,20 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert } from 'react-native';
-import { HarvestItem, PanenDTO } from '../types/api';
 import {
-  apiPost,
   apiPatch,
+  apiPost,
   getLaporanPanen,
   isSupabaseConfigured,
 } from '../services/api';
-import { mapPanenDTOtoModel, mapPanenToHarvestItem } from '../utils/mapper';
+import { enqueueMutation } from '../services/syncQueue';
+import { HarvestItem, Lahan, Panen, PanenDTO } from '../types/api';
+import { devWarn } from '../utils/logger';
+import {
+  mapHarvestItemToPanen,
+  mapPanenDTOtoModel,
+  mapPanenToHarvestItem,
+} from '../utils/mapper';
 
 export { HarvestItem };
 
@@ -21,9 +28,66 @@ export const API_BASE_URL = 'https://api.hariantani.id/v1/harvests';
  */
 export const INITIAL_HARVESTS: HarvestItem[] = [];
 
+const PANEN_META_STORAGE_KEY = '@hariantani_panen_meta_v1';
+
+interface LocalPanenMeta {
+  commodity?: string;
+  isCompleted?: boolean;
+}
+
+type LocalPanenMetaMap = Record<string, LocalPanenMeta>;
+
+async function loadPanenMetaMap(): Promise<LocalPanenMetaMap> {
+  try {
+    const raw = await AsyncStorage.getItem(PANEN_META_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as LocalPanenMetaMap) : {};
+  } catch {
+    return {};
+  }
+}
+
+async function savePanenMeta(id: string, patch: LocalPanenMeta): Promise<void> {
+  try {
+    const current = await loadPanenMetaMap();
+    current[id] = { ...(current[id] || {}), ...patch };
+    await AsyncStorage.setItem(PANEN_META_STORAGE_KEY, JSON.stringify(current));
+  } catch {
+    // Abaikan jika AsyncStorage tidak tersedia
+  }
+}
+
+function isSchemaColumnError(err: any): boolean {
+  const errMsg = String(err?.message || err?.data?.message || '').toLowerCase();
+  const errCode = String(err?.data?.code || '').toLowerCase();
+  return (
+    errCode === 'pgrst204' ||
+    errCode === '42703' ||
+    errMsg.includes('pgrst204') ||
+    errMsg.includes('42703') ||
+    errMsg.includes('schema cache') ||
+    errMsg.includes('does not exist') ||
+    errMsg.includes('could not find the')
+  );
+}
+
+function isNetworkOrOfflineError(err: any): boolean {
+  return (
+    err?.errorType === 'OFFLINE' ||
+    err?.errorType === 'TIMEOUT' ||
+    err?.status === 0
+  );
+}
+
 // ============================================================================
 // TASK 01 - Tri-State & Fetch Data (GET) dengan AbortController Cleanup
 // ============================================================================
+
+export interface UseFetchHarvestsOptions {
+  lahanList?: Lahan[];
+  onDataLoaded?: (panenList: Panen[]) => void;
+}
 
 export interface UseFetchHarvestsReturn {
   harvests: HarvestItem[];
@@ -39,7 +103,8 @@ export interface UseFetchHarvestsReturn {
 }
 
 export const useFetchHarvests = (
-  initialData: HarvestItem[] = []
+  initialData: HarvestItem[] = [],
+  options?: UseFetchHarvestsOptions
 ): UseFetchHarvestsReturn => {
   // Tri-State: harvests (data), loading, error, plus refreshing & pagination
   const [harvests, setHarvests] = useState<HarvestItem[]>(initialData);
@@ -53,60 +118,86 @@ export const useFetchHarvests = (
   const isMountedRef = useRef<boolean>(true);
   const refreshAbortRef = useRef<AbortController | null>(null);
   const loadMoreAbortRef = useRef<AbortController | null>(null);
+  const lahanListRef = useRef<Lahan[]>(options?.lahanList ?? []);
+  const onDataLoadedRef = useRef<UseFetchHarvestsOptions['onDataLoaded']>(
+    options?.onDataLoaded
+  );
 
-  const fetchHarvests = useCallback(async (signal?: AbortSignal) => {
-    try {
-      // Coba fetch dari REST API Supabase / PostgREST jika dikonfigurasi dengan paginasi awal (limit 20, created_at desc)
-      if (isSupabaseConfigured()) {
-        const res = await getLaporanPanen<PanenDTO>({ page: 1, limit: 20 }, { signal });
+  useEffect(() => {
+    lahanListRef.current = options?.lahanList ?? [];
+  }, [options?.lahanList]);
 
-        if (!isMountedRef.current || signal?.aborted) return;
+  useEffect(() => {
+    onDataLoadedRef.current = options?.onDataLoaded;
+  }, [options?.onDataLoaded]);
 
-        if (Array.isArray(res)) {
-          setHasMore(res.length >= 20);
-          const mapped = res.map((dto) => {
-            const panen = mapPanenDTOtoModel(dto);
-            return mapPanenToHarvestItem(
-              panen,
-              dto.commodity || (panen.idLahan === '2' ? 'Jagung Manis' : 'Padi Ciherang')
-            );
-          });
-          setHarvests(mapped);
-          setPage(1);
-          return;
-        }
-      }
+  const mapDtoToHarvestWithMeta = useCallback(
+    (dto: PanenDTO, metaMap: LocalPanenMetaMap): HarvestItem => {
+      const panen = mapPanenDTOtoModel(dto);
+      const localMeta = panen.id ? metaMap[panen.id] : undefined;
+      const matchedLahan = lahanListRef.current.find(
+        (l) => l.id === panen.idLahan
+      );
+      const resolvedCommodity =
+        dto.commodity ||
+        localMeta?.commodity ||
+        matchedLahan?.tanaman ||
+        'Hasil Panen';
+      const hasServerStatus =
+        dto.selesai !== undefined || dto.is_completed !== undefined;
+      const resolvedCompleted = hasServerStatus
+        ? Boolean(dto.selesai ?? dto.is_completed)
+        : Boolean(localMeta?.isCompleted ?? false);
 
-      // Jika menggunakan mock / endpoint spesifikasi
+      return {
+        ...mapPanenToHarvestItem(panen, resolvedCommodity),
+        commodity: resolvedCommodity,
+        isCompleted: resolvedCompleted,
+      };
+    },
+    []
+  );
+
+  const fetchHarvests = useCallback(
+    async (signal?: AbortSignal) => {
       try {
-        const response = await fetch(API_BASE_URL, { signal });
-        if (!isMountedRef.current || signal?.aborted) return;
-        if (response.ok) {
-          const result: HarvestItem[] = await response.json();
-          if (isMountedRef.current && !signal?.aborted) {
-            setHarvests(result);
+        if (isSupabaseConfigured()) {
+          const [res, metaMap] = await Promise.all([
+            getLaporanPanen<PanenDTO>({ page: 1, limit: 20 }, { signal }),
+            loadPanenMetaMap(),
+          ]);
+
+          if (!isMountedRef.current || signal?.aborted) return;
+
+          if (Array.isArray(res)) {
+            setHasMore(res.length >= 20);
+            const mapped = res.map((dto) =>
+              mapDtoToHarvestWithMeta(dto, metaMap)
+            );
+            setHarvests(mapped);
+            setPage(1);
+            setError(null);
+            onDataLoadedRef.current?.(mapped.map(mapHarvestItemToPanen));
+            return;
           }
+        }
+      } catch (err: any) {
+        if (err?.name === 'AbortError' || signal?.aborted) {
           return;
         }
-      } catch (mockErr: any) {
-        if (mockErr.name === 'AbortError') throw mockErr;
-        // Pertahankan data terakhir di memori, jangan menginjeksi data dummy
+        if (isMountedRef.current) {
+          const errorMessage = err?.message || 'Terjadi kesalahan jaringan';
+          setError(errorMessage);
+        }
+      } finally {
+        if (isMountedRef.current && !signal?.aborted) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
-    } catch (err: any) {
-      if (err.name === 'AbortError' || signal?.aborted) {
-        return;
-      }
-      if (isMountedRef.current) {
-        const errorMessage = err.message || 'Terjadi kesalahan jaringan';
-        setError(errorMessage);
-      }
-    } finally {
-      if (isMountedRef.current && !signal?.aborted) {
-        setLoading(false);
-        setRefreshing(false);
-      }
-    }
-  }, []);
+    },
+    [mapDtoToHarvestWithMeta]
+  );
 
   /**
    * Logika pagination untuk onEndReached FlatList dengan AbortController cleanup (Week 13)
@@ -122,10 +213,13 @@ export const useFetchHarvests = (
     setLoadingMore(true);
     try {
       const nextPage = page + 1;
-      const res = await getLaporanPanen<PanenDTO>(
-        { page: nextPage, limit: 20 },
-        { signal: controller.signal }
-      );
+      const [res, metaMap] = await Promise.all([
+        getLaporanPanen<PanenDTO>(
+          { page: nextPage, limit: 20 },
+          { signal: controller.signal }
+        ),
+        loadPanenMetaMap(),
+      ]);
       if (!isMountedRef.current || controller.signal.aborted) return;
 
       if (Array.isArray(res)) {
@@ -133,14 +227,14 @@ export const useFetchHarvests = (
           setHasMore(false);
         }
         if (res.length > 0) {
-          const mapped = res.map((dto) => {
-            const panen = mapPanenDTOtoModel(dto);
-            return mapPanenToHarvestItem(
-              panen,
-              dto.commodity || (panen.idLahan === '2' ? 'Jagung Manis' : 'Padi Ciherang')
-            );
+          const mapped = res.map((dto) =>
+            mapDtoToHarvestWithMeta(dto, metaMap)
+          );
+          setHarvests((prev) => {
+            const existingIds = new Set(prev.map((item) => item.id));
+            const uniqueNext = mapped.filter((item) => !existingIds.has(item.id));
+            return [...prev, ...uniqueNext];
           });
-          setHarvests((prev) => [...prev, ...mapped]);
           setPage(nextPage);
         }
       }
@@ -152,7 +246,7 @@ export const useFetchHarvests = (
         setLoadingMore(false);
       }
     }
-  }, [loading, loadingMore, hasMore, refreshing, page]);
+  }, [loading, loadingMore, hasMore, refreshing, page, mapDtoToHarvestWithMeta]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -229,51 +323,133 @@ export const useAddHarvest = (
         return false;
       }
 
+      const resolvedLahanId = extraMeta?.idLahan?.trim() || '';
+      if (!resolvedLahanId) {
+        Alert.alert(
+          'Lahan Belum Dipilih',
+          'Pilih petak lahan terlebih dahulu agar catatan panen dapat tersimpan permanen di database.'
+        );
+        return false;
+      }
+
       setIsSubmitting(true);
       try {
-        const payload: HarvestItem = {
-          id: Date.now().toString(),
-          commodity,
-          weightKg,
-          isCompleted: false,
-          date: new Date().toISOString().split('T')[0],
-          idLahan: extraMeta?.idLahan || '1',
-          satuan: extraMeta?.satuan || 'Kg',
-          hargaJual: extraMeta?.hargaJual || 12000,
+        const todayDate = new Date().toISOString().split('T')[0];
+        const resolvedSatuan = extraMeta?.satuan?.trim() || 'Kg';
+        const resolvedHarga = extraMeta?.hargaJual || 12000;
+
+        const coreDto: PanenDTO = {
+          id_lahan: resolvedLahanId,
+          tanggal: todayDate,
+          jumlah: weightKg,
+          satuan: resolvedSatuan,
+          harga_jual: resolvedHarga,
         };
 
-        let createdRecord: HarvestItem = payload;
+        const fullDto: PanenDTO = {
+          ...coreDto,
+          selesai: false,
+          commodity: commodity.trim(),
+        };
 
-        // Jika terhubung ke cloud Supabase, kirim POST ke database
+        let createdRecord: HarvestItem | null = null;
+        let savedOffline = false;
+
         if (isSupabaseConfigured()) {
           try {
-            const res = await apiPost<PanenDTO[]>('/rest/v1/laporan_panen', {
-              id_lahan: payload.idLahan,
-              tanggal: payload.date,
-              jumlah: payload.weightKg,
-              satuan: payload.satuan,
-              harga_jual: payload.hargaJual,
-              selesai: false,
-              commodity: payload.commodity,
-            });
+            let insertedDto: PanenDTO | null = null;
+            try {
+              const res = await apiPost<PanenDTO[] | PanenDTO>(
+                '/rest/v1/laporan_panen',
+                fullDto
+              );
+              insertedDto = Array.isArray(res) ? res[0] : res;
+            } catch (postErr: any) {
+              // Jika tabel laporan_panen di Supabase belum memiliki kolom opsional (selesai/commodity),
+              // otomatis retry dengan kolom inti agar tetap tersimpan permanen di database cloud.
+              if (isSchemaColumnError(postErr) || postErr?.status === 400) {
+                devWarn(
+                  '[useAddHarvest] Skema kolom opsional belum tersedia di Supabase, retry dengan payload inti:',
+                  postErr?.message
+                );
+                const retryRes = await apiPost<PanenDTO[] | PanenDTO>(
+                  '/rest/v1/laporan_panen',
+                  coreDto
+                );
+                insertedDto = Array.isArray(retryRes) ? retryRes[0] : retryRes;
+              } else {
+                throw postErr;
+              }
+            }
 
-            if (Array.isArray(res) && res[0]) {
-              const inserted = mapPanenDTOtoModel(res[0]);
-              createdRecord = mapPanenToHarvestItem(inserted, payload.commodity);
+            if (insertedDto) {
+              const insertedModel = mapPanenDTOtoModel(insertedDto);
+              createdRecord = {
+                ...mapPanenToHarvestItem(insertedModel, commodity.trim()),
+                commodity: insertedDto.commodity || commodity.trim(),
+                isCompleted: Boolean(insertedDto.selesai ?? false),
+              };
+              await savePanenMeta(createdRecord.id, {
+                commodity: createdRecord.commodity,
+                isCompleted: createdRecord.isCompleted,
+              });
             }
           } catch (apiErr: any) {
-            console.warn('[useAddHarvest] Gagal kirim ke Supabase, simpan ke lokal:', apiErr.message);
+            if (isNetworkOrOfflineError(apiErr)) {
+              devWarn(
+                '[useAddHarvest] Offline saat kirim panen, masukkan ke antrean sinkronisasi:',
+                apiErr?.message
+              );
+              await enqueueMutation({
+                endpoint: '/rest/v1/laporan_panen',
+                method: 'POST',
+                payload: coreDto,
+              });
+              savedOffline = true;
+              createdRecord = {
+                id: `offline_${Date.now()}`,
+                commodity: commodity.trim(),
+                weightKg,
+                isCompleted: false,
+                date: todayDate,
+                idLahan: resolvedLahanId,
+                satuan: resolvedSatuan,
+                hargaJual: resolvedHarga,
+              };
+            } else {
+              // Error non-jaringan (4xx/5xx/RLS/UUID): JANGAN berpura-pura sukses!
+              throw apiErr;
+            }
           }
+        } else {
+          throw new Error(
+            'Konfigurasi Supabase belum disetel di .env sehingga data tidak dapat disimpan ke server.'
+          );
         }
 
-        // Update state lokal secara presisi tanpa memanggil ulang API penuh
-        setHarvests((prevData) => [createdRecord, ...prevData]);
+        if (!createdRecord) {
+          throw new Error(
+            'Server tidak mengembalikan data panen yang baru disimpan. Silakan coba lagi.'
+          );
+        }
+
+        setHarvests((prevData) => [createdRecord!, ...prevData]);
         onSuccessSyncRef.current?.(createdRecord);
 
-        Alert.alert('Sukses', 'Catatan panen berhasil ditambahkan.');
+        if (savedOffline) {
+          Alert.alert(
+            'Tersimpan di Antrean Offline',
+            'Koneksi terputus. Catatan panen disimpan sementara di antrean offline dan akan otomatis disinkronkan saat internet kembali aktif.'
+          );
+        } else {
+          Alert.alert('Sukses', 'Catatan panen berhasil disimpan ke database.');
+        }
         return true;
       } catch (error: any) {
-        Alert.alert('Error', error.message || 'Gagal terhubung ke server.');
+        Alert.alert(
+          'Gagal Menyimpan Panen',
+          error?.message || 'Gagal menyimpan catatan panen ke server.'
+        );
         return false;
       } finally {
         setIsSubmitting(false);
@@ -309,7 +485,10 @@ export const useUpdateHarvest = (
       const nextStatus = !currentStatus;
 
       try {
-        // Jika terhubung ke Supabase, kirim request PATCH parsial (berlaku untuk semua ID non-offline, termasuk '1', '2', dst.)
+        // Simpan status ke metadata lokal agar tetap persisten meski kolom `selesai` belum ada di Supabase
+        await savePanenMeta(id, { isCompleted: nextStatus });
+
+        // Jika terhubung ke Supabase, kirim request PATCH parsial (berlaku untuk semua ID non-offline)
         if (isSupabaseConfigured() && !id.startsWith('offline_')) {
           try {
             await apiPatch<PanenDTO[]>(
@@ -319,11 +498,23 @@ export const useUpdateHarvest = (
               }
             );
           } catch (patchErr: any) {
-            console.warn('[useUpdateHarvest] Gagal PATCH ke server:', patchErr.message);
+            if (isSchemaColumnError(patchErr)) {
+              devWarn(
+                '[useUpdateHarvest] Kolom selesai belum ada di tabel Supabase; status disimpan di cache perangkat.'
+              );
+            } else if (isNetworkOrOfflineError(patchErr)) {
+              await enqueueMutation({
+                endpoint: `/rest/v1/laporan_panen?id=eq.${id}`,
+                method: 'PATCH',
+                payload: { selesai: nextStatus },
+              });
+            } else {
+              throw patchErr;
+            }
           }
         }
 
-        // Mutation Immutable State: Update item secara presisi hanya setelah server menerima/memproses
+        // Mutation Immutable State: Update item secara presisi
         setHarvests((prevList) =>
           prevList.map((item) =>
             item.id === id ? { ...item, isCompleted: nextStatus } : item
@@ -332,9 +523,10 @@ export const useUpdateHarvest = (
 
         onStatusUpdatedRef.current?.(id, nextStatus);
       } catch (error: any) {
-        // Penanganan Error Jaringan & Server
+        // Rollback cache jika benar-benar gagal
+        await savePanenMeta(id, { isCompleted: currentStatus });
         const message =
-          error.message || 'Koneksi bermasalah. Gagal mengubah status panen.';
+          error?.message || 'Koneksi bermasalah. Gagal mengubah status panen.';
         Alert.alert('Kesalahan Pengoperasian', message, [{ text: 'Mengerti' }]);
       }
     },

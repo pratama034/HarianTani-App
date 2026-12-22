@@ -8,7 +8,6 @@ import {
   TouchableOpacity,
   RefreshControl,
   ActivityIndicator,
-  KeyboardAvoidingView,
   Platform,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
@@ -383,6 +382,14 @@ export default function JadwalScreen() {
     ]
   );
 
+  const openAddModal = useCallback(() => {
+    setFormError(null);
+    if (!selectedLahanId && lahanList.length > 0) {
+      setSelectedLahanId(lahanList[0].id);
+    }
+    setIsAdding(true);
+  }, [selectedLahanId, lahanList]);
+
   if (isLoading && !refreshing) {
     return (
       <View style={styles.loadingContainer}>
@@ -424,10 +431,7 @@ export default function JadwalScreen() {
   }
 
   return (
-    <KeyboardAvoidingView
-      style={styles.keyboardContainer}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
+    <View style={styles.keyboardContainer}>
       <FlatList
         data={filteredJadwal}
         keyExtractor={keyExtractor}
@@ -471,10 +475,7 @@ export default function JadwalScreen() {
           styles.fabButton,
           { bottom: Math.max(insets.bottom + 82, 96) },
         ]}
-        onPress={() => {
-          setIsAdding(true);
-          setFormError(null);
-        }}
+        onPress={openAddModal}
         activeOpacity={0.85}
         accessibilityRole="button"
         accessibilityLabel="Tambah jadwal tugas baru"
@@ -554,7 +555,7 @@ export default function JadwalScreen() {
           disabled={isSubmitting}
         />
       </FormModal>
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 

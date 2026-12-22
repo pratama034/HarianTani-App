@@ -54,6 +54,9 @@ CREATE TABLE IF NOT EXISTS public.laporan_panen (
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+ALTER TABLE public.laporan_panen ADD COLUMN IF NOT EXISTS selesai BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE public.laporan_panen ADD COLUMN IF NOT EXISTS commodity TEXT;
+
 -- 5. TABEL: device_tokens (Week 11: Push Notifications)
 CREATE TABLE IF NOT EXISTS public.device_tokens (
   id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
